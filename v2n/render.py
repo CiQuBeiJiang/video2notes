@@ -6,7 +6,12 @@ from pathlib import Path
 
 from .media import fmt_ts
 
-BG, CARD, TEXT, MUTED, ACCENT, WARN = "#121417", "#1c1f25", "#e9e9ea", "#9aa0a8", "#f2b544", "#ef7a6b"
+BG, CARD, TEXT, MUTED, ACCENT, WARN = "#0e0e0f", "#1c1c1e", "#ececec", "#9a9a9e", "#f2b544", "#ef7a6b"
+
+
+def _num(notes: dict) -> None:
+    for i, s in enumerate(notes["sections"], 1):
+        s["label"] = f"{i:02d} {s['title']}"
 
 
 def _range(s: dict) -> str:
@@ -15,13 +20,14 @@ def _range(s: dict) -> str:
 
 # ---------------------------------------------------------------- Markdown
 def write_markdown(notes: dict, out: Path, video_name: str) -> Path:
+    _num(notes)
     L = [f"# {notes['title']}", "", f"> 来源：`{video_name}`", ""]
     if notes.get("summary"):
         L += [notes["summary"], ""]
     L += ["## 目录", ""] + [f"{i}. {s['title']}（{fmt_ts(s['start'])}）"
                             for i, s in enumerate(notes["sections"], 1)] + [""]
     for s in notes["sections"]:
-        L += ["---", "", f"## {s['title']}", "", f"`{_range(s)}`", ""]
+        L += ["---", "", f"## {s['label']}", "", f"`{_range(s)}`", ""]
         if s.get("frame"):
             cap = s["figure"].get("caption") or ""
             L += [f"![{cap}]({s['frame']})", "", f"*{fmt_ts(s['figure']['time'])} · {cap}*", ""]
@@ -42,9 +48,10 @@ def write_markdown(notes: dict, out: Path, video_name: str) -> Path:
 # ---------------------------------------------------------------- HTML
 def write_html(notes: dict, out: Path, video_name: str) -> Path:
     e = html.escape
+    _num(notes)
     parts = []
     for s in notes["sections"]:
-        h = [f'<section><h2>{e(s["title"])}</h2><span class="pill">{_range(s)}</span>']
+        h = [f'<section><h2>{e(s["label"])}</h2><span class="pill">{_range(s)}</span>']
         if s.get("frame"):
             cap = s["figure"].get("caption") or ""
             h.append(f'<figure><img src="{e(s["frame"])}"><figcaption>{fmt_ts(s["figure"]["time"])} · {e(cap)}</figcaption></figure>')
@@ -69,7 +76,7 @@ section{{background:{CARD};border-radius:14px;padding:26px 28px;margin:22px 0}}
 h2{{margin:0 0 8px;font-size:22px}} h3{{color:{ACCENT};font-size:16px;margin:20px 0 6px}} h3.warn{{color:{WARN}}}
 .pill{{display:inline-block;background:#2a2e36;color:{MUTED};border-radius:999px;padding:2px 12px;font-size:13px}}
 figure{{margin:18px 0 0}} img{{width:100%;border-radius:10px;display:block}}
-figcaption{{color:{MUTED};font-size:13px;margin-top:6px;font-style:italic}}
+figcaption{{color:#d6d6d8;margin-top:8px}}
 ul{{padding-left:20px;margin:4px 0}} li{{margin:4px 0}}
 .demo{{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0}}
 .ts{{color:{ACCENT};font-variant-numeric:tabular-nums}} audio{{height:32px;flex:1 1 260px}}
@@ -117,6 +124,7 @@ def write_pdf(notes: dict, out: Path, root: Path, video_name: str) -> Path:
                                     Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
 
     reg, bold = _register_fonts()
+    _num(notes)
     e = html.escape
     W, H = A4
     margin = 18 * mm
@@ -137,7 +145,7 @@ def write_pdf(notes: dict, out: Path, root: Path, video_name: str) -> Path:
         "h3": st("h3", fontName=bold, fontSize=11.5, leading=18, textColor=colors.HexColor(ACCENT), spaceBefore=8),
         "h3w": st("h3w", fontName=bold, fontSize=11.5, leading=18, textColor=colors.HexColor(WARN), spaceBefore=8),
         "body": st("b"),
-        "cap": st("cap", fontSize=9, leading=14, textColor=colors.HexColor(MUTED)),
+        "cap": st("cap", fontSize=10.5, leading=17, textColor=colors.HexColor("#d6d6d8"), spaceBefore=4),
     }
 
     def bullets(items):
@@ -167,7 +175,7 @@ def write_pdf(notes: dict, out: Path, root: Path, video_name: str) -> Path:
         story += [Paragraph(e(notes["summary"]), S["sum"]), Spacer(1, 8)]
 
     for s in notes["sections"]:
-        head = [Paragraph(e(s["title"]), S["h2"]), Paragraph(_range(s), S["range"])]
+        head = [Paragraph(e(s["label"]), S["h2"]), Paragraph(_range(s), S["range"])]
         if s.get("frame"):
             p = root / s["frame"]
             with PILImage.open(p) as im:
