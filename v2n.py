@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""video2notes: 把一节声乐课录像变成图文笔记。
+"""video2notes: 把一节声乐课录像变成图文笔记（Markdown 或 HTML）。
 
     python v2n.py lesson.mp4                 # 输出到 lesson_notes/
     python v2n.py lesson.mp4 -o ~/Desktop/n  # 指定输出目录
+    python v2n.py lesson.mp4 -f html         # 输出 HTML（示范音频可直接播放）
     python v2n.py lesson.mp4 --no-llm        # 不调用 LLM（无 key 时测试流程）
 """
 from __future__ import annotations
@@ -33,13 +34,15 @@ def load_or(path: Path, force: bool, fn):
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="声乐课视频 → 图文笔记（Markdown / HTML / PDF）")
+    ap = argparse.ArgumentParser(description="声乐课视频 → 图文笔记（Markdown / HTML）")
     ap.add_argument("video", type=Path)
     ap.add_argument("-o", "--out", type=Path, help="输出目录，默认 <视频名>_notes/")
     ap.add_argument("--model", default="turbo",
                     help="Whisper 模型：tiny/small/medium/large-v3/turbo（默认 turbo），或 HF 仓库名")
     ap.add_argument("--lang", default="zh", help="语言，默认 zh")
     ap.add_argument("--backend", default="auto", choices=["auto", "mlx", "faster"])
+    ap.add_argument("-f", "--format", default="md", choices=["md", "html"],
+                    help="输出格式：md（默认）或 html（示范音频可直接播放）")
     ap.add_argument("--no-llm", action="store_true", help="跳过 LLM，按 3 分钟固定分段")
     ap.add_argument("--no-scenes", action="store_true", help="跳过镜头检测（长视频更快）")
     ap.add_argument("--force", action="store_true", help="忽略缓存，全部重算")
@@ -113,14 +116,11 @@ def main() -> int:
     print(f"  · {len(notes['sections'])} 张截图，{n_demo} 段示范音频")
     (out / "notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    step("5/5 生成 Markdown / HTML / PDF")
-    render.write_markdown(notes, out / "notes.md", video.name)
-    render.write_html(notes, out / "notes.html", video.name)
-    render.write_pdf(notes, out / "notes.pdf", out, video.name)
+    step(f"5/5 生成笔记（{args.format}）")
+    writer = render.write_markdown if args.format == "md" else render.write_html
+    result = writer(notes, out / f"notes.{args.format}", video.name)
 
-    print(f"\n✅ 完成，用时 {time.time() - t0:.0f}s")
-    for f in ("notes.md", "notes.html", "notes.pdf"):
-        print(f"   {out / f}")
+    print(f"\n✅ 完成，用时 {time.time() - t0:.0f}s\n   {result}")
     return 0
 
 

@@ -10,9 +10,8 @@ python v2n.py lesson.mp4
 
 | 文件 | 内容 |
 |---|---|
-| `notes.pdf` | 深色主题 PDF：小节标题、「原视频 mm:ss–mm:ss」、关键帧截图 + 说明、核心知识点、常见错误、练习、示范音频时间点 |
-| `notes.html` | 同样内容的网页版，**示范音频可直接点击播放**（PDF 无法内嵌音频） |
-| `notes.md` | Markdown 版，图片和音频用相对路径链接，可放进 Obsidian / Typora |
+| `notes.md`（默认） | 每节：「01 小节标题」、「原视频 mm:ss–mm:ss」、关键帧截图 + 说明、核心知识点、常见错误、练习、示范音频链接；图片和音频用相对路径，可放进 Obsidian / Typora |
+| `notes.html`（`-f html`） | 同样内容的深色网页版，**示范音频可直接点击播放** |
 | `assets/frames/` | 每节一张关键帧（jpg） |
 | `assets/audio/` | 示范片段（m4a） |
 | `transcript.txt` | 带时间戳的完整转写稿 |
@@ -24,7 +23,7 @@ python v2n.py lesson.mp4
 2. **mlx-whisper**（Apple Silicon 加速，默认 `large-v3-turbo`）转写中文，按标点切成带精确时间戳的短句；非 Mac 自动改用 faster-whisper
 3. **PySceneDetect** 找镜头切换点，作为候选截图时刻
 4. **DeepSeek**（OpenAI 兼容接口）读转写稿，划分小节、提炼知识点 / 常见错误 / 练习，标出值得反复听的示范片段和每节的代表画面时刻（DeepSeek 没有视觉能力，截图说明是根据上下文推断的）
-5. FFmpeg 截图、切音频，Python 生成 Markdown / HTML，reportlab 用系统中文字体（华文黑体）生成 PDF
+5. FFmpeg 截图、切音频，Python 生成 Markdown 或 HTML
 
 ## 安装（macOS / Apple Silicon）
 
@@ -43,6 +42,7 @@ cp .env.example .env           # 然后在 .env 里填 DEEPSEEK_API_KEY
 ```bash
 .venv/bin/python v2n.py ~/Movies/第3课.mp4
 .venv/bin/python v2n.py 第3课.mp4 -o ~/Desktop/第3课笔记
+.venv/bin/python v2n.py 第3课.mp4 -f html         # 输出 HTML 而不是 Markdown
 .venv/bin/python v2n.py 第3课.mp4 --reanalyze     # 只重跑 LLM 分析（转写走缓存，省时间）
 .venv/bin/python v2n.py 第3课.mp4 --no-llm        # 没有 key 时测试整条流程（按 3 分钟分段）
 .venv/bin/python v2n.py 第3课.mp4 --model small   # 更快但准确率低：tiny/small/medium/large-v3/turbo
