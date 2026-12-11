@@ -1,0 +1,7 @@
+mlx-whisper>=0.4        # Apple Silicon 转写（M 系列芯片推荐）
+scenedetect[opencv-headless]>=0.6
+openai>=1.0             # DeepSeek 使用 OpenAI 兼容接口
+python-dotenv>=1.0
+reportlab>=4.0
+pillow>=10.0
+# 非 Apple Silicon 机器可改用：faster-whisper>=1.0
