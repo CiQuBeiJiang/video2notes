@@ -12,11 +12,13 @@ import argparse
 import json
 import sys
 import time
+from hashlib import sha256
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from v2n import analyze, media, render, scenes, transcribe, vision, visual_cues
+from v2n import (analyze, evidence, llm, media, organize, profile, proofread, render, review,
+                 scenes, transcribe, vision, visual_cues)
 from v2n.usage import UsageTracker
 
 
@@ -50,7 +52,12 @@ def main() -> int:
     ap.add_argument("--no-vision", action="store_true", help="跳过 DeepSeek 视觉选帧")
     ap.add_argument("--no-scenes", action="store_true", help="跳过镜头检测（长视频更快）")
     ap.add_argument("--force", action="store_true", help="忽略缓存，全部重算")
-    ap.add_argument("--reanalyze", action="store_true", help="只重做 LLM 分析（保留转写缓存）")
+    ap.add_argument("--reanalyze", action="store_true",
+                    help="重做所有文字 LLM 步骤：校对、提取、整理、审核（保留转写缓存）")
+    ap.add_argument("--profile", default="vocal", help="课程类型 profile（默认 vocal），或 profile JSON 路径")
+    ap.add_argument("--no-proofread", action="store_true", help="跳过模型术语校对（仍做本地词表替换）")
+    ap.add_argument("--no-review", action="store_true", help="跳过审核")
+    ap.add_argument("--mindmap", action="store_true", help="在笔记里加思维导图（Mermaid）")
     ap.add_argument("--revisualize", action="store_true", help="只重做视觉选帧（保留转写和课程分析缓存）")
     ap.add_argument("--cue-library", type=Path, help="自定义视觉提示词库 JSON")
     args = ap.parse_args()
@@ -58,6 +65,7 @@ def main() -> int:
     load_dotenv(Path(__file__).resolve().parent / ".env")
     load_dotenv()  # also a .env in the current folder
     media.check_ffmpeg()
+    prof = profile.load(args.profile)
 
     video = args.video.expanduser().resolve()
     if not video.exists():
@@ -82,6 +90,10 @@ def main() -> int:
             "force": args.force,
             "reanalyze": args.reanalyze,
             "revisualize": args.revisualize,
+            "profile": args.profile,
+            "no_proofread": args.no_proofread,
+            "no_review": args.no_review,
+            "mindmap": args.mindmap,
         },
     })
     t0 = time.time()
@@ -89,22 +101,40 @@ def main() -> int:
     dur = media.duration(video)
     print(f"视频：{video.name}（{media.fmt_ts(dur)}）\n输出：{out}")
 
-    step("1/6 提取音频并转写")
+    use_llm = not args.no_llm
+    cl = llm.client() if use_llm else None
+    model = llm.pick_model(cl) if use_llm else ""
+    llm_cache = cache / "llm"
+    redo = args.force or args.reanalyze
+
+    step("1/9 提取音频并转写")
     def _transcribe():
         wav = media.extract_audio(video, cache / "audio16k.wav")
-        segs = transcribe.transcribe(wav, args.model, args.lang, args.backend)
+        segs = transcribe.transcribe(wav, args.model, args.lang, args.backend,
+                                     prompt=profile.whisper_prompt(prof))
         wav.unlink(missing_ok=True)
         return segs
     segs = load_or(cache / "transcript.json", args.force, _transcribe, usage, "transcription")
-    print(f"  · {len(segs)} 句")
-    (out / "transcript.txt").write_text(
-        "\n".join(f"[{media.fmt_ts(s['start'])}] {s['text']}" for s in segs), encoding="utf-8")
+    segs = transcribe.mark_suspects(segs)
+    n_suspect = sum(1 for s in segs if s["suspect"])
+    print(f"  · {len(segs)} 句，其中 {n_suspect} 句转写可疑")
+
+    step("2/9 术语校对")
+    pr = proofread.proofread(
+        segs, prof, cl=cl if (use_llm and not args.no_proofread) else None, model=model,
+        cache_dir=llm_cache, force=redo, usage=usage, lesson=video.name)
+    print(f"  · 词表修正 {pr['local']} 处，模型修正 {pr['llm']} 处"
+          + (f"；新学会 {'、'.join(pr['learned'])}" if pr["learned"] else ""))
+    (cache / "transcript_fixed.json").write_text(json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "transcript.txt").write_text("\n".join(
+        f"[{media.fmt_ts(s['start'])}] #{s['id']} {'?' if s['suspect'] else ''}{s['text']}"
+        + (f"    （原：{s['raw']}）" if s.get("raw") else "") for s in segs), encoding="utf-8")
     cue_hits = visual_cues.find_cues(segs, args.cue_library)
     (cache / "visual_cues.json").write_text(
         json.dumps(cue_hits, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"  · 命中 {len(cue_hits)} 条视觉提示语")
 
-    step("2/6 镜头检测（候选关键帧）")
+    step("3/9 镜头检测（候选关键帧）")
     if args.no_scenes:
         cuts = []
     else:
@@ -112,26 +142,52 @@ def main() -> int:
                        usage, "scenes")
     print(f"  · {len(cuts)} 个镜头切换点")
 
-    step("3/6 LLM 分析课程结构")
-    if args.no_llm:
-        notes = analyze.fallback(segs, dur)
+    step("4/9 提取小节与要点")
+    if use_llm:
+        notes = analyze.extract(segs, prof, cuts, dur, cl=cl, model=model, visual_cues=cue_hits,
+                                cache_dir=llm_cache, force=redo, usage=usage)
     else:
-        notes = load_or(cache / "analysis.json", args.force or args.reanalyze,
-                        lambda: analyze.analyze(
-                            segs, cuts, dur, visual_cues=cue_hits,
-                            parts_cache=cache / "analysis_parts", usage=usage),
-                        usage, "analysis")
-        notes = analyze.normalize(notes, dur)
-    print(f"  · {len(notes['sections'])} 个小节")
+        notes = analyze.fallback(segs, dur)
+    analyze.assign_ids(notes)
+    print(f"  · {len(notes['sections'])} 个小节，{sum(1 for _ in analyze.iter_items(notes))} 条内容")
 
-    step("4/6 DeepSeek 视觉选帧")
+    step("5/9 整理结构（分章、去重、摘要、复习）")
+    if use_llm:
+        organize.organize(notes, prof, cl=cl, model=model, cache_dir=llm_cache, force=redo, usage=usage)
+    else:
+        organize.default_structure(notes)
+    print(f"  · {len(notes['chapters'])} 章")
+
+    step("6/9 审核")
+    quality = {"lines": len(segs), "suspect_lines": n_suspect, "proofread": pr}
+    if use_llm and not args.no_review:
+        review_model = llm.pick_review_model(cl, model)
+        rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
+                           force=redo, usage=usage)
+        quality["review"] = rv
+        print(f"  · 标记 {len(rv['issues'])} 条，补充 {rv['added']} 条（审核模型：{review_model}）")
+    else:
+        quality["review_skipped"] = True
+        print("  · 已跳过")
+
+    step("7/9 证据校验（本地）")
+    quality["evidence"] = evidence.check(notes, segs)
+    ev = quality["evidence"]
+    print(f"  · {ev['items']} 条内容：无依据 {ev['no_evidence']}，对不上 {ev['weak_evidence']}，"
+          f"依据可疑 {ev['low_confidence']}")
+    notes["quality"] = quality
+
+    step("8/9 DeepSeek 视觉选帧")
     if args.no_llm or args.no_vision:
         print("  · 已跳过")
     else:
+        # Keyed by the section layout, so a re-analysis that moves sections re-picks frames.
+        layout = sha256(json.dumps([(s["start"], s["end"], s["title"]) for s in notes["sections"]],
+                                   ensure_ascii=False).encode()).hexdigest()[:12]
         try:
             selections = load_or(
-                cache / "vision.json",
-                args.force or args.reanalyze or args.revisualize,
+                cache / f"vision_{layout}.json",
+                args.force or args.revisualize,
                 lambda: vision.analyze_sections(
                     video, notes, cuts, cache / "vision_frames", visual_cues=cue_hits,
                     usage=usage),
@@ -142,7 +198,7 @@ def main() -> int:
         except Exception as e:  # Vision is optional; retain transcript-inferred figures on failure.
             print(f"  · 视觉选帧不可用，沿用文字推断：{e}")
 
-    step("5/6 截取关键帧与示范音频")
+    step("9/9 截取关键帧、示范音频并生成笔记")
     for i, s in enumerate(notes["sections"], 1):
         # A vision-selected timestamp must reproduce the exact frame the model inspected.
         t = s["figure"]["time"] if s["figure"].get("source") == "vision" \
@@ -166,9 +222,8 @@ def main() -> int:
     print(f"  · {len(notes['sections'])} 张截图，{n_demo} 段示范音频")
     (out / "notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    step(f"6/6 生成笔记（{args.format}）")
     writer = render.write_markdown if args.format == "md" else render.write_html
-    result = writer(notes, out / f"notes.{args.format}", video.name)
+    result = writer(notes, out / f"notes.{args.format}", video, prof, with_mindmap=args.mindmap)
 
     usage.finish("completed")
     totals = usage.run["totals"]

@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from v2n.analyze import _call
+from v2n.llm import call
 
 
 class _Completions:
@@ -21,7 +21,7 @@ class AnalyzeTests(unittest.TestCase):
     def test_invalid_json_is_retried(self):
         completions = _Completions()
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
-        result = _call(client, "test-model", "test prompt")
+        result = call(client, "test-model", [{"role": "user", "content": "test prompt"}])
         self.assertEqual(result, {"sections": []})
         self.assertEqual(completions.calls, 2)
 

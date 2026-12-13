@@ -14,18 +14,41 @@ python v2n.py lesson.mp4
 | `notes.html`（`-f html`） | 同样内容的深色网页版，**示范音频可直接点击播放** |
 | `assets/frames/` | 每节一张关键帧（jpg） |
 | `assets/audio/` | 示范片段（m4a） |
-| `transcript.txt` | 带时间戳的完整转写稿 |
+| `transcript.txt` | 带时间戳和句号的转写稿（校对后；`?` 表示可疑句，括号里是校对前原文） |
 | `usage.json` | 每次运行的 API 调用、重试、缓存、Token 与峰谷费用估算 |
-| `notes.json`、`cache/` | 结构化结果与缓存（转写、镜头、LLM 分析）。改了提示词库后请加 `--reanalyze`，总分析缓存不会自动失效 |
+| `notes.json`、`cache/` | 结构化结果（含每条的依据句号、标记和质量统计）与缓存 |
 
 ## 流程
 
-1. **FFmpeg** 提取 16 kHz 单声道音频
-2. **mlx-whisper**（Apple Silicon 加速，默认 `large-v3-turbo`）转写中文，按标点切成带精确时间戳的短句；非 Mac 自动改用 faster-whisper
-3. **PySceneDetect** 找镜头切换点，作为候选截图时刻
-4. **DeepSeek**（OpenAI 兼容接口）读转写稿，划分小节、提炼知识点 / 常见错误 / 练习，标出值得反复听的示范片段
-5. 每节截取最多 5 张候选图，交给 **DeepSeek Vision** 选择最清楚、最相关的一张，并根据真实画面生成说明；失败时自动退回文字推断
-6. FFmpeg 输出最终截图、切音频，Python 生成 Markdown 或 HTML
+1. **转写**：FFmpeg 提取音频，mlx-whisper（Apple Silicon，默认 `large-v3-turbo`）转写；提示词里带上 profile 的术语表。每句记录置信度，低置信度、疑似音乐/静音、典型幻觉（如「谢谢观看」）和重复句会被标为「可疑」
+2. **术语校对**：先用本地词表免费替换（profile 自带 + 自动学会的），再让模型只纠正听错的专业词，输出「原文 → 改正」对照（保留原文，见 `transcript.txt`）。同一纠正在两节不同的课里出现后，会进入 `user_data/` 下的易错词表，以后本地直接替换
+3. **镜头检测**：PySceneDetect 找候选截图时刻
+4. **提取**：按块调用 DeepSeek，划分小节，每条知识点 / 易错 / 练习都必须注明依据的句号
+5. **整理**：对整课一次调用（只看要点、不看转写，很便宜）：分章、删除跨小节重复、写一句话总结、本课摘要、课后练习清单和自测题
+6. **审核**：每块转写一次调用（不是每条一次），只输出有问题的条目：无依据、说偏、与主流教学矛盾、可能是转写听错，以及漏掉的重点。问题只作为 🔍 提示显示在条目下面，**不会自动删除内容**
+7. **证据校验（本地、免费）**：检查每条引用的句子是否存在、内容是否对得上、是否依赖可疑转写
+8. **视觉选帧**：每节最多 5 张候选图交给 DeepSeek Vision 选最合适的一张并写说明
+9. 截图、切示范音频，生成 Markdown 或 HTML
+
+### 笔记结构
+
+一句话总结 → 本课摘要 → 思维导图（`--mindmap`，Mermaid，Typora / Obsidian / HTML 可直接显示）→ 目录 →
+「一、章」→「1.1 节」（时间范围、截图、要点、⚠ 易错、🎯 练习、🔊 示范）→ 课后复习（练习清单 + 自测题）→ 质量检查。
+
+每条内容后面的〔mm:ss〕是老师说这句话的时间。HTML 版里点时间戳会在右下角小窗播放原视频的那一刻，悬停可看原句。
+🔍 标记只是提示：拿不准时回看原视频，以老师原声为准。
+
+### 成本与缓存
+
+- 所有文字模型调用都按「模型 + 完整 prompt」的哈希缓存在 `cache/llm/`：转写、profile 或 prompt 一变就自动重算，不变就不花钱；`--reanalyze` 强制重做。
+- 分析和审核的 prompt 开头（系统提示 + 转写稿）一字不差，两者用同一模型时，审核那次的转写部分按 DeepSeek 缓存命中价计费。
+- 审核默认自动选更强的 Pro 模型（避免「自己审自己」），一小时课约 ¥0.1–0.2；在 `.env` 里设 `DEEPSEEK_REVIEW_MODEL=same` 可改用同一模型，更省。
+- 每次运行的真实用量写在 `usage.json`。
+
+### Profile
+
+课程类型相关的东西（术语表、Whisper 提示、已知易错词、栏目名、示范/截图/审核侧重点）集中在 `v2n/profiles/vocal.json`。
+以后做别的课程类型，复制一份改内容，用 `--profile 名字` 选择即可。
 
 ## 安装（macOS / Apple Silicon）
 
@@ -69,7 +92,10 @@ scripts/make_app.sh              # 或生成可双击的 dist/Video2Notes.app，
 .venv/bin/python v2n.py ~/Movies/第3课.mp4
 .venv/bin/python v2n.py 第3课.mp4 -o ~/Desktop/第3课笔记
 .venv/bin/python v2n.py 第3课.mp4 -f html         # 输出 HTML 而不是 Markdown
-.venv/bin/python v2n.py 第3课.mp4 --reanalyze     # 只重跑 LLM 分析（转写走缓存，省时间）
+.venv/bin/python v2n.py 第3课.mp4 --mindmap       # 加思维导图
+.venv/bin/python v2n.py 第3课.mp4 --no-review     # 不审核
+.venv/bin/python v2n.py 第3课.mp4 --no-proofread  # 不用模型校对术语（本地词表仍生效）
+.venv/bin/python v2n.py 第3课.mp4 --reanalyze     # 重做校对/提取/整理/审核（转写走缓存）
 .venv/bin/python v2n.py 第3课.mp4 --revisualize   # 只重跑视觉选帧
 .venv/bin/python v2n.py 第3课.mp4 --no-vision     # 不上传候选截图，使用文字推断的画面时刻
 .venv/bin/python v2n.py 第3课.mp4 --no-llm        # 没有 key 时测试整条流程（按 3 分钟分段）
@@ -93,7 +119,9 @@ scripts/make_app.sh              # 或生成可双击的 dist/Video2Notes.app，
 - 视觉模型从每节最多 5 张候选图中选择，不会逐帧观看整段视频；固定机位的课程截图差别可能仍然不大。
 - 开启视觉选帧时，候选截图会通过 API 上传给所配置的模型服务；敏感课程请使用 `--no-vision`。
 - 示范片段的起止点依赖转写时间戳，可能前后偏几秒；唱歌部分 Whisper 有时识别成乱码或空白，LLM 会据此判断是演唱段。
-- 长课程会按约 1.2 万字分块分析并独立缓存，再合并结果；分块交界处的小节仍可能被切开。
+- 长课程会按约 1.2 万字分块提取和审核，再由整理步骤统一分章；分块交界处的小节仍可能被切开。
+- Whisper 的术语提示只作用于开头 30 秒左右（这是 Whisper 的机制），后面的专业词靠术语校对兜底。
+- 证据校验用字面重合度判断，老师换了说法时可能误报「对不上」；审核模型也可能误报，所以两者都只提示不删除。
 - 处理速度参考：M4 上 turbo 模型转写约为实时的 1/10–1/20（1 小时课约 3–6 分钟）。
 
 ## 相关开源项目

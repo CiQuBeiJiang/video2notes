@@ -88,6 +88,9 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
         "force": "--force",
         "reanalyze": "--reanalyze",
         "revisualize": "--revisualize",
+        "no_review": "--no-review",
+        "no_proofread": "--no-proofread",
+        "mindmap": "--mindmap",
     }
     for key, flag in flags.items():
         if payload.get(key):
@@ -122,6 +125,7 @@ class JobState:
                 raise ValueError("已有任务正在运行")
             self.status = "running"
             self.progress = 1.0
+            self.steps, self.step_index = 9, 1
             self.stage = "正在启动"
             self.logs.clear()
             self.out = out
@@ -172,18 +176,22 @@ class JobState:
     def _append_log(self, text: str) -> None:
         with self.lock:
             self.logs.append(text)
-            step = re.search(r"▶\s*(\d)/6\s*(.+)", text)
+            step = re.search(r"▶\s*(\d+)/(\d+)\s*(.+)", text)
             if step:
-                index = int(step.group(1))
-                self.progress = max(self.progress, (index - 1) / 6 * 100)
-                self.stage = step.group(2)
+                index, total = int(step.group(1)), int(step.group(2))
+                self.steps = total
+                self.step_index = index
+                self.progress = max(self.progress, (index - 1) / total * 100)
+                self.stage = step.group(3)
+            share = 100 / getattr(self, "steps", 9)
+            base = (getattr(self, "step_index", 1) - 1) * share
             percent = re.search(r"(\d{1,3})%", text)
-            if percent and self.progress < 17:
-                self.progress = max(self.progress, min(int(percent.group(1)), 100) / 6)
-            vision = re.search(r"看图选帧（(\d+)/(\d+)）", text)
-            if vision:
-                current, total = map(int, vision.groups())
-                self.progress = max(self.progress, 50 + current / max(total, 1) * (100 / 6))
+            if percent and getattr(self, "step_index", 1) == 1:  # Whisper progress bar
+                self.progress = max(self.progress, min(int(percent.group(1)), 100) / 100 * share)
+            sub = re.search(r"[（(](\d+)/(\d+)[）)]", text)
+            if sub and not step:  # chunk / section counters inside the current step
+                current, total = map(int, sub.groups())
+                self.progress = max(self.progress, base + current / max(total, 1) * share)
 
     def stop(self) -> bool:
         with self.lock:

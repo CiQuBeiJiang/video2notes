@@ -69,7 +69,8 @@ def _parse_json(text: str) -> dict:
 
 def _choose(client, model: str, section: dict, frames: list[tuple[float, Path]], cues: list[dict],
             usage: UsageTracker | None = None, section_index: int | None = None) -> dict:
-    points = "；".join(str(p) for p in section.get("points", [])[:4]) or "无"
+    points = "；".join(p["text"] if isinstance(p, dict) else str(p)
+                      for p in section.get("points", [])[:4]) or "无"
     cue_text = "；".join(f"{media.fmt_ts(c['time'])}「{c['text']}」" for c in cues) or "无"
     content: list[dict] = [{
         "type": "text",

@@ -11,10 +11,33 @@ from typing import Any
 
 
 PRICING_CNY_PER_MILLION = {
-    "source": "DeepSeek pricing snapshot 2026-12-13",
+    "source": "DeepSeek pricing snapshot 2026-12-13 (flash); pro converted from USD list price at ~7.1",
     "off_peak": {"cache_hit_input": 0.02, "cache_miss_input": 1.0, "output": 4.0},
     "peak": {"cache_hit_input": 0.04, "cache_miss_input": 2.0, "output": 8.0},
+    "models": {
+        "pro": {
+            "off_peak": {"cache_hit_input": 0.16, "cache_miss_input": 4.7, "output": 14.1},
+            "peak": {"cache_hit_input": 0.31, "cache_miss_input": 9.4, "output": 28.1},
+        },
+    },
 }
+
+
+def _prices(model: str, band: str) -> dict:
+    for key, table in PRICING_CNY_PER_MILLION["models"].items():
+        if key in (model or ""):
+            return table[band]
+    return PRICING_CNY_PER_MILLION[band]
+
+
+def _call_cost(call: dict) -> dict:
+    out = {}
+    for band in ("off_peak", "peak"):
+        p = _prices(call.get("model", ""), band)
+        out[band] = (call.get("cache_hit_input_tokens", 0) * p["cache_hit_input"]
+                     + call.get("cache_miss_input_tokens", 0) * p["cache_miss_input"]
+                     + call.get("completion_tokens", 0) * p["output"]) / 1_000_000
+    return out
 
 
 def _now() -> str:
@@ -144,7 +167,8 @@ class UsageTracker:
             for key in ("image_inputs", "prompt_tokens", "completion_tokens", "total_tokens",
                         "cache_hit_input_tokens", "cache_miss_input_tokens"):
                 totals[key] += int(call.get(key) or 0)
-        totals["estimated_cost_cny"] = self._estimate(totals)
+        costs = [_call_cost(c) for c in calls]
+        totals["estimated_cost_cny"] = {b: round(sum(c[b] for c in costs), 6) for b in ("off_peak", "peak")}
         self.run["totals"] = totals
 
         cumulative = _empty_totals()
@@ -154,21 +178,10 @@ class UsageTracker:
                         "completion_tokens", "total_tokens", "cache_hit_input_tokens",
                         "cache_miss_input_tokens"):
                 cumulative[key] += int(current.get(key) or 0)
-        cumulative["estimated_cost_cny"] = self._estimate(cumulative)
+        cumulative["estimated_cost_cny"] = {
+            b: round(sum(float(r.get("totals", {}).get("estimated_cost_cny", {}).get(b, 0))
+                         for r in self.data["runs"]), 6) for b in ("off_peak", "peak")}
         self.data["cumulative_totals"] = cumulative
-
-    @staticmethod
-    def _estimate(totals: dict) -> dict:
-        result = {}
-        for band in ("off_peak", "peak"):
-            prices = PRICING_CNY_PER_MILLION[band]
-            cost = (
-                totals["cache_hit_input_tokens"] * prices["cache_hit_input"]
-                + totals["cache_miss_input_tokens"] * prices["cache_miss_input"]
-                + totals["completion_tokens"] * prices["output"]
-            ) / 1_000_000
-            result[band] = round(cost, 6)
-        return result
 
     def _save(self) -> None:
         temp = self.path.with_suffix(self.path.suffix + ".tmp")
