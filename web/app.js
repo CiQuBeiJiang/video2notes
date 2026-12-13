@@ -25,17 +25,20 @@ function number(value) {
 
 function setChip(element, label, tone) {
   element.textContent = label;
-  element.className = `status-chip ${tone}`;
+  element.className = `${element.dataset.base || ""} ${tone}`.trim();
 }
+$("api-status").dataset.base = "api-status";
+$("job-status").dataset.base = "state";
 
 async function loadConfig() {
   try {
     const config = await request("/api/config");
-    setChip($("api-status"), config.api_key_configured ? "API 已配置" : "需要 API Key",
+    setChip($("api-status"), config.api_key_configured ? "DeepSeek 已连接" : "还没填 API Key，在「更多设置」里填",
       config.api_key_configured ? "good" : "bad");
+    if (!config.api_key_configured) $("run-form").querySelector(".advanced").open = true;
     $("cue-library").placeholder = config.default_cue_library;
     if (!config.ffmpeg_available) {
-      $("form-message").textContent = "未检测到 FFmpeg，请先安装。";
+      $("form-message").textContent = "这台电脑上没找到 FFmpeg，先在终端运行 brew install ffmpeg。";
     }
   } catch (error) {
     setChip($("api-status"), "配置检查失败", "bad");
@@ -46,7 +49,7 @@ function payloadFromForm() {
   return {
     video: $("video").value,
     out: $("out").value,
-    format: $("format").value,
+    format: document.querySelector('input[name="format"]:checked').value,
     model: $("model").value,
     backend: $("backend").value,
     lang: $("lang").value,
@@ -85,11 +88,46 @@ $("save-key").addEventListener("click", async () => {
   try {
     await request("/api/key", { method: "POST", body: JSON.stringify({ key }) });
     $("api-key").value = "";
-    setChip($("api-status"), "API 已配置", "good");
+    setChip($("api-status"), "DeepSeek 已连接", "good");
   } catch (error) {
     $("form-message").textContent = error.message;
   }
 });
+
+const stepItems = [...document.querySelectorAll("#steps li")];
+
+function renderSteps(state) {
+  const share = 100 / (state.steps || stepItems.length);
+  const finished = state.status === "completed";
+  stepItems.forEach((li, i) => {
+    const n = i + 1;
+    const done = finished || n < state.step;
+    const current = !finished && n === state.step;
+    li.classList.toggle("done", done);
+    li.classList.toggle("current", current);
+    li.classList.toggle("failed", current && state.status === "failed");
+    let bar = li.querySelector(".step-bar");
+    if (current && state.status === "running") {
+      if (!bar) {
+        bar = document.createElement("span");
+        bar.className = "step-bar";
+        bar.innerHTML = "<i></i>";
+        li.append(bar);
+      }
+      const within = ((state.progress || 0) - (n - 1) * share) / share * 100;
+      bar.firstChild.style.width = `${Math.max(4, Math.min(within, 100))}%`;
+    } else if (bar) {
+      bar.remove();
+    }
+  });
+}
+
+const headings = {
+  idle: "还没开始",
+  completed: "笔记已生成",
+  failed: "没能完成",
+  stopped: "已停止",
+};
 
 async function refreshStatus() {
   try {
@@ -97,33 +135,34 @@ async function refreshStatus() {
     const running = ["running", "stopping"].includes(state.status);
     $("run-button").disabled = running;
     $("stop-button").disabled = !running;
-    $("stage").textContent = state.stage || "等待开始";
-    $("progress-bar").style.width = `${state.progress || 0}%`;
-    $("progress-text").textContent = `${Math.round(state.progress || 0)}%`;
-    $("output-path").textContent = state.out || "尚未选择输出目录";
+    $("stage").textContent = running ? (state.stage || "正在启动") : (headings[state.status] || state.stage);
+    $("progress-text").textContent = state.status === "idle" ? "" : `${Math.round(state.progress || 0)}%`;
+    $("output-path").textContent = state.out || "";
+    $("output-path").title = state.out || "";
     const tone = state.status === "completed" ? "good"
       : state.status === "failed" ? "bad"
       : running ? "running" : "neutral";
     setChip($("job-status"), statusLabels[state.status] || state.status, tone);
-    $("logs").textContent = state.logs.length ? state.logs.join("\n") : "等待任务开始…";
-    $("logs").scrollTop = $("logs").scrollHeight;
+    renderSteps(state);
+
+    const logs = $("logs");
+    const atBottom = logs.scrollHeight - logs.scrollTop - logs.clientHeight < 40;
+    logs.textContent = state.logs.length ? state.logs.join("\n") : "还没有日志。";
+    if (atBottom) logs.scrollTop = logs.scrollHeight;
+    if (state.status === "failed") logs.parentElement.open = true;
 
     const totals = state.usage?.latest?.totals || {};
-    $("input-tokens").textContent = number(totals.prompt_tokens);
-    $("output-tokens").textContent = number(totals.completion_tokens);
-    $("api-calls").textContent = number(totals.api_calls);
-    $("image-inputs").textContent = number(totals.image_inputs);
     const cost = totals.estimated_cost_cny || {};
-    $("cost-range").textContent = `¥${(cost.off_peak || 0).toFixed(4)}–¥${(cost.peak || 0).toFixed(4)}`;
+    $("cost-range").textContent = `¥${(cost.off_peak || 0).toFixed(2)}`;
+    $("cost-detail").textContent = totals.api_calls
+      ? `闲时价；白天高峰约 ¥${(cost.peak || 0).toFixed(2)}。调用 ${number(totals.api_calls)} 次，`
+        + `${number((totals.prompt_tokens || 0) + (totals.completion_tokens || 0))} token`
+      : "";
 
     const link = $("result-link");
-    if (state.result_url) {
-      link.href = state.result_url;
-      link.classList.remove("disabled");
-    } else {
-      link.href = "#";
-      link.classList.add("disabled");
-    }
+    $("result").hidden = !state.result_url;
+    link.classList.toggle("disabled", !state.result_url);
+    link.href = state.result_url || "#";
     $("reveal-link").classList.toggle("disabled", !state.out);
   } catch (error) {
     setChip($("job-status"), "连接中断", "bad");

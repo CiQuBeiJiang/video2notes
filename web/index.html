@@ -3,166 +3,142 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Video2Notes 控制台</title>
+  <title>课程笔记</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <div class="mark">V2N</div>
-      <div>
-        <h1>声乐课视频整理台</h1>
-        <p>本地转写、结构化笔记与视觉选帧</p>
-      </div>
-    </div>
-    <span class="local-badge">仅在本机运行</span>
+    <h1>课程笔记</h1>
+    <span id="api-status" class="api-status">正在检查 API…</span>
   </header>
 
   <main class="layout">
-    <section class="panel form-panel">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">新任务</p>
-          <h2>生成课程笔记</h2>
-        </div>
-        <span id="api-status" class="status-chip">检查 API</span>
-      </div>
-
+    <section class="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title" class="visually-hidden">新建笔记</h2>
       <form id="run-form">
-        <label for="video">视频文件路径</label>
-        <div class="path-row">
-          <input id="video" name="video" type="text" autocomplete="off"
-                 placeholder="/Users/you/Movies/lesson.mp4" required>
-          <button id="pick-video" class="secondary desktop-only" type="button">选择…</button>
-        </div>
-        <p class="hint"><span class="desktop-only">点「选择…」或</span>粘贴本机完整路径。视频只在本机处理。</p>
-
-        <label for="out">输出目录</label>
-        <div class="path-row">
-          <input id="out" name="out" type="text" autocomplete="off"
-                 placeholder="留空则在视频旁生成 *_notes">
-          <button id="pick-out" class="secondary desktop-only" type="button">选择…</button>
+        <div class="video-field">
+          <label for="video">课程视频</label>
+          <div class="path-row big">
+            <input id="video" name="video" type="text" autocomplete="off"
+                   placeholder="选择或粘贴视频文件的完整路径" required>
+            <button id="pick-video" class="secondary desktop-only" type="button">选择视频…</button>
+          </div>
+          <p class="hint">视频只在这台电脑上处理，不会上传。</p>
         </div>
 
-        <div class="field-grid three">
-          <div>
-            <label for="format">笔记格式</label>
-            <select id="format" name="format">
-              <option value="md" selected>Markdown</option>
-              <option value="html">HTML · 可试听</option>
-            </select>
-          </div>
-          <div>
-            <label for="model">Whisper 模型</label>
-            <select id="model" name="model">
-              <option value="turbo" selected>Turbo · 推荐</option>
-              <option value="small">Small · 更快</option>
-              <option value="medium">Medium</option>
-              <option value="large-v3">Large V3</option>
-            </select>
-          </div>
-          <div>
-            <label for="backend">转写后端</label>
-            <select id="backend" name="backend">
-              <option value="auto" selected>自动选择</option>
-              <option value="mlx">MLX · Apple</option>
-              <option value="faster">Faster Whisper</option>
-            </select>
-          </div>
-        </div>
+        <fieldset class="format">
+          <legend>笔记格式</legend>
+          <label class="seg"><input type="radio" name="format" value="md" checked>
+            <span><strong>Markdown</strong><small>放进笔记软件</small></span></label>
+          <label class="seg"><input type="radio" name="format" value="html">
+            <span><strong>网页</strong><small>点时间戳就能听老师原话</small></span></label>
+        </fieldset>
 
-        <div class="switch-grid">
-          <label class="switch-row"><input id="vision" type="checkbox" checked><span>视觉选帧</span></label>
-          <label class="switch-row"><input id="scenes" type="checkbox" checked><span>镜头检测</span></label>
-          <label class="switch-row"><input id="review" type="checkbox" checked><span>审核笔记</span></label>
-          <label class="switch-row"><input id="proofread" type="checkbox" checked><span>术语校对</span></label>
-          <label class="switch-row"><input id="mindmap" type="checkbox"><span>思维导图</span></label>
-          <label class="switch-row"><input id="reanalyze" type="checkbox"><span>重做课程分析</span></label>
-          <label class="switch-row"><input id="revisualize" type="checkbox"><span>重做视觉选帧</span></label>
+        <div class="options">
+          <label class="check"><input id="review" type="checkbox" checked>
+            <span>审核笔记<small>对照原话检查有没有编造</small></span></label>
+          <label class="check"><input id="mindmap" type="checkbox">
+            <span>思维导图<small>放在摘要后面</small></span></label>
         </div>
-
-        <details>
-          <summary>高级选项</summary>
-          <div class="advanced-grid">
-            <div>
-              <label for="lang">语言</label>
-              <input id="lang" type="text" value="zh">
-            </div>
-            <div>
-              <label for="cue-library">自定义提示词库</label>
-              <div class="path-row">
-                <input id="cue-library" type="text" placeholder="留空使用默认词库">
-                <button id="pick-cues" class="secondary desktop-only" type="button">选择…</button>
-              </div>
-            </div>
-            <label class="switch-row"><input id="force" type="checkbox"><span>忽略全部缓存</span></label>
-            <label class="switch-row"><input id="no-llm" type="checkbox"><span>无 LLM 测试模式</span></label>
-          </div>
-        </details>
 
         <div class="actions">
-          <button id="run-button" class="primary" type="submit">开始处理</button>
-          <button id="stop-button" class="secondary" type="button" disabled>停止任务</button>
+          <button id="run-button" class="primary" type="submit">生成笔记</button>
+          <button id="stop-button" class="secondary" type="button" disabled>停止</button>
         </div>
-        <p id="form-message" class="message" aria-live="polite"></p>
-      </form>
+        <p id="form-message" class="message" role="alert" aria-live="polite"></p>
 
-      <div class="api-key-box">
-        <div>
-          <strong>DeepSeek API Key</strong>
-          <p>仅写入项目本机的 <code>.env</code>，页面不会回显。</p>
-        </div>
-        <div class="key-controls">
-          <input id="api-key" type="password" autocomplete="new-password" placeholder="sk-…">
-          <button id="save-key" class="secondary" type="button">保存 Key</button>
-        </div>
-      </div>
+        <details class="advanced">
+          <summary>更多设置</summary>
+
+          <label for="out">保存到</label>
+          <div class="path-row">
+            <input id="out" name="out" type="text" autocomplete="off" placeholder="留空则放在视频旁边的「…_notes」文件夹">
+            <button id="pick-out" class="secondary desktop-only" type="button">选择文件夹…</button>
+          </div>
+
+          <div class="field-grid">
+            <div>
+              <label for="model">转写精度</label>
+              <select id="model" name="model">
+                <option value="turbo" selected>标准（推荐）</option>
+                <option value="small">较快</option>
+                <option value="medium">中等</option>
+                <option value="large-v3">最准，最慢</option>
+              </select>
+            </div>
+            <div>
+              <label for="backend">转写引擎</label>
+              <select id="backend" name="backend">
+                <option value="auto" selected>自动</option>
+                <option value="mlx">MLX（Apple 芯片）</option>
+                <option value="faster">Faster Whisper</option>
+              </select>
+            </div>
+            <div>
+              <label for="lang">课程语言</label>
+              <input id="lang" type="text" value="zh">
+            </div>
+          </div>
+
+          <div class="options compact">
+            <label class="check"><input id="proofread" type="checkbox" checked><span>校对专业术语</span></label>
+            <label class="check"><input id="vision" type="checkbox" checked><span>看画面挑截图</span></label>
+            <label class="check"><input id="scenes" type="checkbox" checked><span>检测镜头切换</span></label>
+            <label class="check"><input id="reanalyze" type="checkbox"><span>重新整理笔记</span></label>
+            <label class="check"><input id="revisualize" type="checkbox"><span>重新挑截图</span></label>
+            <label class="check"><input id="force" type="checkbox"><span>全部从头来（不用缓存）</span></label>
+            <label class="check"><input id="no-llm" type="checkbox"><span>只转写，不调用 AI</span></label>
+          </div>
+
+          <label for="cue-library">画面提示词库</label>
+          <div class="path-row">
+            <input id="cue-library" type="text" placeholder="留空使用默认词库">
+            <button id="pick-cues" class="secondary desktop-only" type="button">选择…</button>
+          </div>
+
+          <label for="api-key">DeepSeek API Key</label>
+          <div class="path-row">
+            <input id="api-key" type="password" autocomplete="new-password" placeholder="sk-…">
+            <button id="save-key" class="secondary" type="button">保存</button>
+          </div>
+          <p class="hint">只保存在本机的 <code>.env</code> 文件里，保存后不会再显示。</p>
+        </details>
+      </form>
     </section>
 
-    <section class="panel monitor-panel">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">运行状态</p>
-          <h2 id="stage">等待开始</h2>
-        </div>
-        <span id="job-status" class="status-chip neutral">空闲</span>
+    <section class="progress" aria-labelledby="stage">
+      <div class="progress-head">
+        <h2 id="stage">还没开始</h2>
+        <span id="job-status" class="state neutral">空闲</span>
+      </div>
+      <p class="elapsed"><span id="progress-text">0%</span><span id="output-path"></span></p>
+
+      <ol id="steps" class="steps" aria-label="处理步骤">
+        <li>转写老师的话</li>
+        <li>校对专业术语</li>
+        <li>找出镜头切换</li>
+        <li>提炼小节和要点</li>
+        <li>看画面挑截图</li>
+        <li>整理成章节</li>
+        <li>审核内容</li>
+        <li>核对老师原句</li>
+        <li>截图、剪示范音频、生成笔记</li>
+      </ol>
+
+      <div id="result" class="result" hidden>
+        <a id="result-link" class="primary button disabled" href="#" target="_blank">打开笔记</a>
+        <a id="reveal-link" class="secondary button disabled desktop-only" href="#">在 Finder 中显示</a>
       </div>
 
-      <div class="progress-track" aria-label="任务进度">
-        <div id="progress-bar" class="progress-bar"></div>
-      </div>
-      <div class="progress-meta">
-        <span id="progress-text">0%</span>
-        <span id="output-path">尚未选择输出目录</span>
-      </div>
+      <p class="cost">本次费用约 <strong id="cost-range">¥0.00</strong><span id="cost-detail"></span></p>
 
-      <div class="metrics">
-        <article><span>输入 Token</span><strong id="input-tokens">0</strong></article>
-        <article><span>输出 Token</span><strong id="output-tokens">0</strong></article>
-        <article><span>API 调用</span><strong id="api-calls">0</strong></article>
-        <article><span>图片输入</span><strong id="image-inputs">0</strong></article>
-      </div>
-
-      <div class="cost-card">
-        <div>
-          <span>本次估算费用</span>
-          <strong id="cost-range">¥0.0000–¥0.0000</strong>
-        </div>
-        <p>按照 usage.json 中保存的 DeepSeek 峰谷价格快照估算。</p>
-      </div>
-
-      <div class="log-heading">
-        <h3>实时日志</h3>
-        <div class="result-actions">
-          <a id="reveal-link" class="result-link disabled desktop-only" href="#">在 Finder 中显示</a>
-          <a id="result-link" class="result-link disabled" href="#" target="_blank">打开结果</a>
-        </div>
-      </div>
-      <pre id="logs" class="logs" aria-live="polite">等待任务开始…</pre>
+      <details class="log">
+        <summary>详细日志</summary>
+        <pre id="logs" aria-live="off">还没有日志。</pre>
+      </details>
     </section>
   </main>
 
-  <footer>Video2Notes · 本地优先，不托管视频文件</footer>
   <script src="/app.js"></script>
 </body>
 </html>

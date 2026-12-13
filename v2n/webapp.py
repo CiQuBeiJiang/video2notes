@@ -224,6 +224,8 @@ class JobState:
                 "status": self.status,
                 "progress": round(self.progress, 1),
                 "stage": self.stage,
+                "step": getattr(self, "step_index", 0) if self.status != "idle" else 0,
+                "steps": getattr(self, "steps", 9),
                 "logs": list(self.logs),
                 "out": str(out) if out else None,
                 "format": self.fmt,
