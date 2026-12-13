@@ -1,0 +1,343 @@
+"""Dependency-free local web UI for launching and monitoring Video2Notes."""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import re
+import signal
+import shutil
+import subprocess
+import sys
+import threading
+import webbrowser
+from collections import deque
+from datetime import datetime, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB_ROOT = ROOT / "web"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def set_env_value(path: Path, name: str, value: str) -> None:
+    """Set one .env value without exposing or discarding the other lines."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    updated, found = [], False
+    for line in lines:
+        if line.lstrip().startswith(f"{name}="):
+            updated.append(f"{name}={value}")
+            found = True
+        else:
+            updated.append(line)
+    if not found:
+        updated.append(f"{name}={value}")
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text("\n".join(updated).rstrip() + "\n", encoding="utf-8")
+    os.chmod(temp, 0o600)
+    os.replace(temp, path)
+
+
+def api_key_configured() -> bool:
+    path = ROOT / ".env"
+    if not path.exists():
+        return False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("DEEPSEEK_API_KEY="):
+            value = line.split("=", 1)[1].strip()
+            return bool(value and value != "sk-xxxxxxxx")
+    return False
+
+
+def build_command(payload: dict) -> tuple[list[str], Path, str]:
+    video_text = str(payload.get("video") or "").strip()
+    if not video_text:
+        raise ValueError("请填写视频文件路径")
+    video = Path(video_text).expanduser().resolve()
+    if not video.is_file():
+        raise ValueError(f"找不到视频：{video}")
+
+    out_text = str(payload.get("out") or "").strip()
+    out = Path(out_text).expanduser().resolve() if out_text \
+        else video.with_name(f"{video.stem}_notes")
+    fmt = str(payload.get("format") or "html")
+    if fmt not in {"html", "md"}:
+        raise ValueError("输出格式必须是 html 或 md")
+    model = str(payload.get("model") or "turbo").strip()
+    language = str(payload.get("lang") or "zh").strip()
+    backend = str(payload.get("backend") or "auto")
+    if backend not in {"auto", "mlx", "faster"}:
+        raise ValueError("无效的转写后端")
+
+    command = [
+        sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", fmt,
+        "--model", model, "--lang", language, "--backend", backend,
+    ]
+    flags = {
+        "no_vision": "--no-vision",
+        "no_scenes": "--no-scenes",
+        "no_llm": "--no-llm",
+        "force": "--force",
+        "reanalyze": "--reanalyze",
+        "revisualize": "--revisualize",
+    }
+    for key, flag in flags.items():
+        if payload.get(key):
+            command.append(flag)
+    cue_library = str(payload.get("cue_library") or "").strip()
+    if cue_library:
+        cue_path = Path(cue_library).expanduser().resolve()
+        if not cue_path.is_file():
+            raise ValueError(f"找不到提示词库：{cue_path}")
+        command.extend(["--cue-library", str(cue_path)])
+    return command, out, fmt
+
+
+class JobState:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.process: subprocess.Popen | None = None
+        self.status = "idle"
+        self.progress = 0.0
+        self.stage = "等待开始"
+        self.logs: deque[str] = deque(maxlen=500)
+        self.out: Path | None = None
+        self.fmt = "html"
+        self.started_at: str | None = None
+        self.finished_at: str | None = None
+        self.returncode: int | None = None
+
+    def start(self, payload: dict) -> None:
+        command, out, fmt = build_command(payload)
+        with self.lock:
+            if self.process is not None and self.process.poll() is None:
+                raise ValueError("已有任务正在运行")
+            self.status = "running"
+            self.progress = 1.0
+            self.stage = "正在启动"
+            self.logs.clear()
+            self.out = out
+            self.fmt = fmt
+            self.started_at = _now()
+            self.finished_at = None
+            self.returncode = None
+            try:
+                self.process = subprocess.Popen(
+                    command,
+                    cwd=ROOT,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    env=os.environ.copy(),
+                    start_new_session=os.name != "nt",
+                )
+            except Exception:
+                self.status = "failed"
+                self.stage = "启动失败"
+                self.finished_at = _now()
+                raise
+        threading.Thread(target=self._read_process, daemon=True).start()
+
+    def _read_process(self) -> None:
+        assert self.process is not None and self.process.stdout is not None
+        for raw in self.process.stdout:
+            for line in re.split(r"[\r\n]+", raw):
+                text = line.strip()
+                if text:
+                    self._append_log(text)
+        returncode = self.process.wait()
+        with self.lock:
+            self.returncode = returncode
+            self.finished_at = _now()
+            if self.status == "stopping":
+                self.status = "stopped"
+                self.stage = "已停止"
+            elif returncode == 0:
+                self.status = "completed"
+                self.progress = 100.0
+                self.stage = "处理完成"
+            else:
+                self.status = "failed"
+                self.stage = "处理失败"
+
+    def _append_log(self, text: str) -> None:
+        with self.lock:
+            self.logs.append(text)
+            step = re.search(r"▶\s*(\d)/6\s*(.+)", text)
+            if step:
+                index = int(step.group(1))
+                self.progress = max(self.progress, (index - 1) / 6 * 100)
+                self.stage = step.group(2)
+            percent = re.search(r"(\d{1,3})%", text)
+            if percent and self.progress < 17:
+                self.progress = max(self.progress, min(int(percent.group(1)), 100) / 6)
+            vision = re.search(r"看图选帧（(\d+)/(\d+)）", text)
+            if vision:
+                current, total = map(int, vision.groups())
+                self.progress = max(self.progress, 50 + current / max(total, 1) * (100 / 6))
+
+    def stop(self) -> bool:
+        with self.lock:
+            if self.process is None or self.process.poll() is not None:
+                return False
+            self.status = "stopping"
+            self.stage = "正在停止"
+            if os.name != "nt":
+                os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
+            else:
+                self.process.terminate()
+            return True
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            out = self.out
+            result_name = f"notes.{self.fmt}"
+            result_exists = bool(out and (out / result_name).exists())
+            usage = None
+            if out and (out / "usage.json").exists():
+                try:
+                    data = json.loads((out / "usage.json").read_text(encoding="utf-8"))
+                    usage = {
+                        "latest": data.get("runs", [])[-1] if data.get("runs") else None,
+                        "cumulative": data.get("cumulative_totals"),
+                    }
+                except (OSError, json.JSONDecodeError):
+                    pass
+            return {
+                "status": self.status,
+                "progress": round(self.progress, 1),
+                "stage": self.stage,
+                "logs": list(self.logs),
+                "out": str(out) if out else None,
+                "format": self.fmt,
+                "started_at": self.started_at,
+                "finished_at": self.finished_at,
+                "returncode": self.returncode,
+                "result_exists": result_exists,
+                "result_url": f"/output/{result_name}" if result_exists else None,
+                "usage": usage,
+            }
+
+
+STATE = JobState()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Video2Notes/1.0"
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        if path == "/api/config":
+            self._json({
+                "api_key_configured": api_key_configured(),
+                "ffmpeg_available": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+                "default_cue_library": str(ROOT / "v2n" / "visual_cues.json"),
+            })
+        elif path == "/api/status":
+            self._json(STATE.snapshot())
+        elif path.startswith("/output/"):
+            self._serve_output(unquote(path[len("/output/"):]))
+        else:
+            relative = "index.html" if path == "/" else unquote(path.lstrip("/"))
+            self._serve_static(relative)
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            payload = self._read_json()
+            if path == "/api/run":
+                STATE.start(payload)
+                self._json({"ok": True, "status": STATE.snapshot()}, HTTPStatus.ACCEPTED)
+            elif path == "/api/stop":
+                self._json({"ok": STATE.stop()})
+            elif path == "/api/key":
+                key = str(payload.get("key") or "").strip()
+                if len(key) < 12 or not key.startswith("sk-"):
+                    raise ValueError("API Key 格式看起来不正确")
+                set_env_value(ROOT / ".env", "DEEPSEEK_API_KEY", key)
+                self._json({"ok": True, "api_key_configured": True})
+            else:
+                self._json({"error": "接口不存在"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except Exception as exc:  # Keep the local server alive and return a useful message.
+            self._json({"error": f"服务器错误：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 64 * 1024:
+            raise ValueError("请求内容过大")
+        raw = self.rfile.read(length) if length else b"{}"
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("请求必须是 JSON 对象")
+        return data
+
+    def _serve_static(self, relative: str) -> None:
+        target = (WEB_ROOT / relative).resolve()
+        if WEB_ROOT.resolve() not in target.parents or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self._send_file(target)
+
+    def _serve_output(self, relative: str) -> None:
+        root = STATE.out.resolve() if STATE.out else None
+        if root is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        target = (root / relative).resolve()
+        if root not in target.parents or not target.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self._send_file(target)
+
+    def _send_file(self, path: Path) -> None:
+        content = path.read_bytes()
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"{mime}; charset=utf-8" if mime.startswith("text/") else mime)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _json(self, data: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
+        content = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def log_message(self, fmt: str, *args) -> None:
+        return
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Video2Notes 本地操作页面")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
+    args = parser.parse_args()
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    url = f"http://{args.host}:{args.port}"
+    print(f"Video2Notes 控制台：{url}")
+    print("按 Ctrl+C 停止服务")
+    if not args.no_open:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

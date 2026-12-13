@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video2Notes 控制台</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="mark">V2N</div>
+      <div>
+        <h1>声乐课视频整理台</h1>
+        <p>本地转写、结构化笔记与视觉选帧</p>
+      </div>
+    </div>
+    <span class="local-badge">仅在本机运行</span>
+  </header>
+
+  <main class="layout">
+    <section class="panel form-panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">新任务</p>
+          <h2>生成课程笔记</h2>
+        </div>
+        <span id="api-status" class="status-chip">检查 API</span>
+      </div>
+
+      <form id="run-form">
+        <label for="video">视频文件路径</label>
+        <input id="video" name="video" type="text" autocomplete="off"
+               placeholder="/Users/you/Movies/lesson.mp4" required>
+        <p class="hint">粘贴本机完整路径。视频不会上传到网页服务器。</p>
+
+        <label for="out">输出目录</label>
+        <input id="out" name="out" type="text" autocomplete="off"
+               placeholder="留空则在视频旁生成 *_notes">
+
+        <div class="field-grid three">
+          <div>
+            <label for="format">笔记格式</label>
+            <select id="format" name="format">
+              <option value="html" selected>HTML · 可试听</option>
+              <option value="md">Markdown</option>
+            </select>
+          </div>
+          <div>
+            <label for="model">Whisper 模型</label>
+            <select id="model" name="model">
+              <option value="turbo" selected>Turbo · 推荐</option>
+              <option value="small">Small · 更快</option>
+              <option value="medium">Medium</option>
+              <option value="large-v3">Large V3</option>
+            </select>
+          </div>
+          <div>
+            <label for="backend">转写后端</label>
+            <select id="backend" name="backend">
+              <option value="auto" selected>自动选择</option>
+              <option value="mlx">MLX · Apple</option>
+              <option value="faster">Faster Whisper</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="switch-grid">
+          <label class="switch-row"><input id="vision" type="checkbox" checked><span>视觉选帧</span></label>
+          <label class="switch-row"><input id="scenes" type="checkbox" checked><span>镜头检测</span></label>
+          <label class="switch-row"><input id="reanalyze" type="checkbox"><span>重做课程分析</span></label>
+          <label class="switch-row"><input id="revisualize" type="checkbox"><span>重做视觉选帧</span></label>
+        </div>
+
+        <details>
+          <summary>高级选项</summary>
+          <div class="advanced-grid">
+            <div>
+              <label for="lang">语言</label>
+              <input id="lang" type="text" value="zh">
+            </div>
+            <div>
+              <label for="cue-library">自定义提示词库</label>
+              <input id="cue-library" type="text" placeholder="留空使用默认词库">
+            </div>
+            <label class="switch-row"><input id="force" type="checkbox"><span>忽略全部缓存</span></label>
+            <label class="switch-row"><input id="no-llm" type="checkbox"><span>无 LLM 测试模式</span></label>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button id="run-button" class="primary" type="submit">开始处理</button>
+          <button id="stop-button" class="secondary" type="button" disabled>停止任务</button>
+        </div>
+        <p id="form-message" class="message" aria-live="polite"></p>
+      </form>
+
+      <div class="api-key-box">
+        <div>
+          <strong>DeepSeek API Key</strong>
+          <p>仅写入项目本机的 <code>.env</code>，页面不会回显。</p>
+        </div>
+        <div class="key-controls">
+          <input id="api-key" type="password" autocomplete="new-password" placeholder="sk-…">
+          <button id="save-key" class="secondary" type="button">保存 Key</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel monitor-panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">运行状态</p>
+          <h2 id="stage">等待开始</h2>
+        </div>
+        <span id="job-status" class="status-chip neutral">空闲</span>
+      </div>
+
+      <div class="progress-track" aria-label="任务进度">
+        <div id="progress-bar" class="progress-bar"></div>
+      </div>
+      <div class="progress-meta">
+        <span id="progress-text">0%</span>
+        <span id="output-path">尚未选择输出目录</span>
+      </div>
+
+      <div class="metrics">
+        <article><span>输入 Token</span><strong id="input-tokens">0</strong></article>
+        <article><span>输出 Token</span><strong id="output-tokens">0</strong></article>
+        <article><span>API 调用</span><strong id="api-calls">0</strong></article>
+        <article><span>图片输入</span><strong id="image-inputs">0</strong></article>
+      </div>
+
+      <div class="cost-card">
+        <div>
+          <span>本次估算费用</span>
+          <strong id="cost-range">¥0.0000–¥0.0000</strong>
+        </div>
+        <p>按照 usage.json 中保存的 DeepSeek 峰谷价格快照估算。</p>
+      </div>
+
+      <div class="log-heading">
+        <h3>实时日志</h3>
+        <a id="result-link" class="result-link disabled" href="#" target="_blank">打开结果</a>
+      </div>
+      <pre id="logs" class="logs" aria-live="polite">等待任务开始…</pre>
+    </section>
+  </main>
+
+  <footer>Video2Notes · 本地优先，不托管视频文件</footer>
+  <script src="/app.js"></script>
+</body>
+</html>

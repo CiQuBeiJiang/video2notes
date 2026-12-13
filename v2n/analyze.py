@@ -3,8 +3,14 @@ from __future__ import annotations
 
 import json
 import os
+from hashlib import sha256
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .media import fmt_ts
+
+if TYPE_CHECKING:
+    from .usage import UsageTracker
 
 SYSTEM = """你是一位专业的声乐老师兼笔记整理助手。你会收到一节声乐课录像的带时间戳转写稿（时间单位为秒），
 可能有识别错误（同音字、断句错误），请结合声乐专业知识理解原意。
@@ -67,12 +73,12 @@ def _pick_model(client) -> str:
     try:
         ids = [m.id for m in client.models.list().data]
     except Exception:  # noqa: BLE001
-        return "deepseek-chat"
-    for pref in ("deepseek-chat", "flash", "v4", ""):
+        return "deepseek-flash"
+    for pref in ("deepseek-flash", "flash", "deepseek-chat", "v4", ""):
         for i in ids:
             if pref in i and "reason" not in i:
                 return i
-    return ids[0] if ids else "deepseek-chat"
+    return ids[0] if ids else "deepseek-flash"
 
 
 def _parse_json(text: str) -> dict:
@@ -83,41 +89,102 @@ def _parse_json(text: str) -> dict:
         return json.loads(text)
     except json.JSONDecodeError:
         a, b = text.find("{"), text.rfind("}")
+        if a < 0 or b <= a:
+            raise
         return json.loads(text[a:b + 1])
 
 
-def _call(client, model: str, user: str) -> dict:
+def _call(client, model: str, user: str, usage: UsageTracker | None = None,
+          stage: str = "analysis", context: dict | None = None) -> dict:
     kw = dict(model=model, temperature=0.3, max_tokens=8000,
               messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}])
-    try:
-        resp = client.chat.completions.create(response_format={"type": "json_object"}, **kw)
-    except Exception as e:  # noqa: BLE001  some models reject response_format
-        if "response_format" not in str(e) and "json" not in str(e).lower():
-            raise
-        resp = client.chat.completions.create(**kw)
-    return _parse_json(resp.choices[0].message.content)
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            resp = client.chat.completions.create(response_format={"type": "json_object"}, **kw)
+        except Exception as e:  # noqa: BLE001  some models reject response_format
+            if "response_format" not in str(e) and "json" not in str(e).lower():
+                raise
+            resp = client.chat.completions.create(**kw)
+        if usage is not None:
+            usage.record_response(stage, model, resp, attempt=attempt, context=context)
+        try:
+            return _parse_json(resp.choices[0].message.content)
+        except json.JSONDecodeError as e:
+            last_error = e
+            if attempt == 3:
+                break
+            print(f"  · 返回的 JSON 格式无效，自动重试（{attempt}/2）…")
+            kw["temperature"] = 0.0
+            kw["messages"][1]["content"] = user + "\n\n重要：请重新生成，并确保输出是完整、严格合法的 JSON。"
+    raise last_error
 
 
 def analyze(segs: list[dict], scenes: list[float], duration: float,
-            max_chars: int = 30000) -> dict:
+            max_chars: int = 12000, visual_cues: list[dict] | None = None,
+            parts_cache: Path | None = None, usage: UsageTracker | None = None) -> dict:
     client = _client()
     model = _pick_model(client)
     parts = _chunks(segs, max_chars)
     result: dict = {"title": "", "summary": "", "sections": []}
+    part_summaries = []
     for i, part in enumerate(parts, 1):
         lo, hi = part[0]["start"], part[-1]["end"]
         sc = [t for t in scenes if lo - 5 <= t <= hi + 5]
+        cues = [c for c in (visual_cues or []) if lo <= c["time"] <= hi]
+        cue_text = "\n".join(
+            f"[{c['time']:.1f}] {c['text']}（命中：{c['phrase']}）" for c in cues
+        ) or "无"
         ctx = (f"视频总时长 {duration:.0f} 秒（{fmt_ts(duration)}）。"
                + (f"这是第 {i}/{len(parts)} 段转写，覆盖 {lo:.0f}-{hi:.0f} 秒，只整理这一段。" if len(parts) > 1 else ""))
-        user = (f"{ctx}\n\n镜头切换点（秒）：{sc if sc else '无'}\n\n{SCHEMA}\n\n转写稿：\n{_fmt_transcript(part)}")
-        print(f"  · 调用 {model} 分析（{i}/{len(parts)}）…")
-        data = _call(client, model, user)
+        user = (f"{ctx}\n\n镜头切换点（秒）：{sc if sc else '无'}\n\n"
+                f"转写中检测到的视觉提示语（选择 figure 时优先参考）：\n{cue_text}\n\n"
+                f"{SCHEMA}\n\n转写稿：\n{_fmt_transcript(part)}")
+        cache_path = None
+        if parts_cache is not None:
+            parts_cache.mkdir(parents=True, exist_ok=True)
+            fingerprint = sha256(f"{model}\n{user}".encode()).hexdigest()[:16]
+            cache_path = parts_cache / f"part_{i:02d}_{fingerprint}.json"
+        if cache_path is not None and cache_path.exists():
+            print(f"  · 使用分析分块缓存（{i}/{len(parts)}）")
+            if usage is not None:
+                usage.record_cache("analysis_part", cache_path.name)
+            data = json.loads(cache_path.read_text(encoding="utf-8"))
+        else:
+            print(f"  · 调用 {model} 分析（{i}/{len(parts)}）…")
+            data = _call(client, model, user, usage, "analysis", {"part": i, "parts": len(parts)})
+            if cache_path is not None:
+                cache_path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         if i == 1:
             result["title"] = data.get("title", "")
-            result["summary"] = data.get("summary", "")
-        elif data.get("summary"):
-            result["summary"] += " " + data["summary"]
+        if data.get("summary"):
+            part_summaries.append(data["summary"])
         result["sections"].extend(data.get("sections", []))
+    if len(parts) > 1 and part_summaries:
+        outline = "\n".join(f"- {s.get('title', '')}" for s in result["sections"])
+        summary_user = ("请把下面这节完整课程的分块摘要压缩成 2-4 句连贯的中文总摘要，"
+                        "不要逐段罗列，不要输出课程中没有的内容。"
+                        '只输出 {"title": "整课短标题", "summary": "总摘要"}。\n\n'
+                        f"分块摘要：\n" + "\n".join(part_summaries)
+                        + f"\n\n小节目录：\n{outline}")
+        summary_cache = None
+        if parts_cache is not None:
+            fingerprint = sha256(f"{model}\n{summary_user}".encode()).hexdigest()[:16]
+            summary_cache = parts_cache / f"summary_{fingerprint}.json"
+        if summary_cache is not None and summary_cache.exists():
+            if usage is not None:
+                usage.record_cache("summary", summary_cache.name)
+            summary_data = json.loads(summary_cache.read_text(encoding="utf-8"))
+        else:
+            print("  · 生成整课总摘要…")
+            summary_data = _call(client, model, summary_user, usage, "summary")
+            if summary_cache is not None:
+                summary_cache.write_text(
+                    json.dumps(summary_data, ensure_ascii=False, indent=1), encoding="utf-8")
+        result["title"] = summary_data.get("title") or result["title"]
+        result["summary"] = summary_data.get("summary") or " ".join(part_summaries)
+    else:
+        result["summary"] = part_summaries[0] if part_summaries else ""
     return normalize(result, duration)
 
 
