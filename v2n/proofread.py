@@ -62,7 +62,7 @@ def proofread(segs: list[dict], prof: dict, *, cl=None, model: str | None = None
         data = llm.call_json(cl, model, prompts.messages(prof, part, task), cache_dir=cache_dir,
                              force=force, usage=usage, stage="proofread",
                              context={"part": i, "parts": len(parts)}, temperature=0.0,
-                             max_tokens=2000)
+                             max_tokens=8000)
         for f in data.get("fixes") or []:
             try:
                 seg = by_id[int(f["id"])]

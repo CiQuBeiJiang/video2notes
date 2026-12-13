@@ -48,10 +48,11 @@ def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
     parts = prompts.chunks(segs)
     for i, part in enumerate(parts, 1):
         lo, hi = part[0]["start"], part[-1]["end"]
-        rows = []
+        rows, reach = [], hi
         for si, s in enumerate(notes["sections"], 1):
             if not (lo - 1 <= s["start"] <= hi):  # each section is reviewed with the chunk it starts in
                 continue
+            reach = max(reach, s["end"])
             rows.append(f"小节 {si}：{s['title']}")
             for kind in ITEM_KINDS:
                 for it in s[kind]:
@@ -68,6 +69,11 @@ def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
             continue
         task = TASK.format(label=prof["label"], focus=prof.get("review_focus", "专业说法是否正确"),
                            items="\n".join(rows))
+        # A section that runs past this chunk: append the rest of its transcript after the shared
+        # prefix (so the cache still hits) instead of flagging its later items as unsupported.
+        extra = [x for x in segs if hi < x["start"] <= reach]
+        if extra:
+            task += "\n\n转写稿（续，上面的小节延伸到这里）：\n" + "\n".join(prompts.line(x) for x in extra)
         print(f"  · 调用 {model} 审核（{i}/{len(parts)}）…")
         data = llm.call_json(cl, model, prompts.messages(prof, part, task), cache_dir=cache_dir,
                              force=force, usage=usage, stage="review",

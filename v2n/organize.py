@@ -59,7 +59,7 @@ def organize(notes: dict, prof: dict, *, cl, model: str, cache_dir: Path | None 
                 {"role": "user", "content": TASK.format(label=prof["label"], target=target, draft=_draft(notes))}]
     print(f"  · 调用 {model} 整理结构…")
     data = llm.call_json(cl, model, messages, cache_dir=cache_dir, force=force, usage=usage,
-                         stage="organize", max_tokens=6000)
+                         stage="organize", max_tokens=12000)
     apply(notes, data)
     return data
 

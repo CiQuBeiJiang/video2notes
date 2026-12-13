@@ -28,7 +28,7 @@ def messages(prof: dict, segs: list[dict], task: str) -> list[dict]:
             {"role": "user", "content": f"{transcript_block(segs)}\n\n---\n{task}"}]
 
 
-def chunks(segs: list[dict], max_chars: int = 12000) -> list[list[dict]]:
+def chunks(segs: list[dict], max_chars: int = 36000) -> list[list[dict]]:
     out, cur, n = [], [], 0
     for s in segs:
         size = len(s["text"]) + 20
