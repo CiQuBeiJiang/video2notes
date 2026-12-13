@@ -58,8 +58,10 @@ def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
                     ev = ",".join(str(x) for x in it["ev"]) or "无"
                     rows.append(f"  {it['id']} | #{ev} | {it['text']}")
         if i == len(parts):  # the lesson-wide review list goes with the last chunk
+            for p in notes.get("homework") or []:
+                rows.append(f"  {p['id']} | 课后作业 | {p['text']}")
             for p in notes.get("practice") or []:
-                rows.append(f"  {p['id']} | 课后练习 | {p['text']}")
+                rows.append(f"  {p['id']} | 课堂练习 | {p['text']}")
             for q in notes.get("quiz") or []:
                 rows.append(f"  {q['id']} | 自测题 | {q['q']} 答：{q['a']}")
         if not rows:
@@ -77,8 +79,8 @@ def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
 
 def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
     items = {it["id"]: it for _s, _k, it in iter_items(notes) if "id" in it}
-    items.update({x["id"]: x for x in (notes.get("practice") or []) + (notes.get("quiz") or [])
-                  if isinstance(x, dict) and "id" in x})
+    extra = (notes.get("homework") or []) + (notes.get("practice") or []) + (notes.get("quiz") or [])
+    items.update({x["id"]: x for x in extra if isinstance(x, dict) and "id" in x})
     for issue in data.get("issues") or []:
         it = items.get(str(issue.get("id")))
         kind = str(issue.get("type"))

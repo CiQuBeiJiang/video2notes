@@ -162,11 +162,13 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
                     L.append(f"- {link} {d.get('desc', '')}")
                 L.append("")
 
-    if notes.get("practice") or notes.get("quiz"):
+    if notes.get("homework") or notes.get("practice") or notes.get("quiz"):
         L += ["---", "", "## 课后复习", ""]
-        if notes.get("practice"):
-            L += ["### 练习清单", ""]
-            for p in notes["practice"]:
+        for key, head in (("homework", "📌 老师布置的作业"), ("practice", "课堂练习（可回家重复）")):
+            if not notes.get(key):
+                continue
+            L += [f"### {head}", ""]
+            for p in notes[key]:
                 L.append(f"- [ ] {_ptext(p)}")
                 L += [f"  - 🔍 {_flag_text(f)}" for f in _pflags(p)]
             L.append("")
@@ -237,13 +239,15 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
             h.append("</section>")
             body.append("".join(h))
 
-    if notes.get("practice") or notes.get("quiz"):
+    if notes.get("homework") or notes.get("practice") or notes.get("quiz"):
         r = ['<h2 class="chapter">课后复习</h2><section class="card">']
-        if notes.get("practice"):
-            r.append("<h4>练习清单</h4><ul class='check'>" + "".join(
+        for key, head in (("homework", "📌 老师布置的作业"), ("practice", "课堂练习（可回家重复）")):
+            if not notes.get(key):
+                continue
+            r.append(f"<h4>{head}</h4><ul class='check'>" + "".join(
                 f"<li><label><input type='checkbox'> {e(_ptext(p))}</label>"
                 + "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in _pflags(p)) + "</li>"
-                for p in notes["practice"]) + "</ul>")
+                for p in notes[key]) + "</ul>")
         if notes.get("quiz"):
             r.append("<h4>自测题</h4><ol>" + "".join(
                 f"<li>{e(q['q'])}" + "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in _pflags(q))

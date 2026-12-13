@@ -35,8 +35,10 @@ TASK = """任务：把上面这段转写整理成小节，每条内容都要注�
   ]
 }}
 要求：
-- 小节按教学内容划分，通常每节 2-8 分钟；时间范围覆盖讲解与练习，不重叠、按时间顺序。
-- 每节 points 最多 5 条，只留最重要的；mistakes、exercises 没有就给空数组。
+- 小节按教学内容划分：{granularity}时间范围覆盖讲解与练习，不重叠、按时间顺序。同一个结论反复讲的几段要合成一节。
+- 每节 points 最多 5 条，只留最重要的，不要把同一个意思换个说法再写一遍。
+- mistakes 只写老师明确指出的错误（说了「不要…」「错误的是…」或做了错误示范），不要自己推测；
+  exercises 只写老师实际带着做或布置的练习。没有就给空数组，不要写「本节没有练习」之类的占位话。
 - ev 必须是上面转写稿里真实存在的句号（# 后的数字），填老师说出这条内容的那几句，通常 1-3 句。找不到依据的内容不要写。
 - 依据句带 `?`（可能转写错误）时，按你理解的原意写，但仍然填这些句号。
 - demos：{demo_hint}；没有就空数组。
@@ -56,9 +58,13 @@ def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, 
         sc = [t for t in scenes if lo - 5 <= t <= hi + 5]
         cues = [c for c in (visual_cues or []) if lo <= c["time"] <= hi]
         cue_text = "\n".join(f"[{c['time']:.1f}] {c['text']}（命中：{c['phrase']}）" for c in cues) or "无"
+        minutes = max((hi - lo) / 60, 1)
+        target = max(1, round(minutes / 7))
+        granularity = (f"这段约 {minutes:.0f} 分钟，划分为约 {target} 个小节（每节一般 5-10 分钟，"
+                       f"短于 3 分钟的内容并入相邻小节）。")
         ctx = (f"视频总时长 {duration:.0f} 秒（{fmt_ts(duration)}）。"
                + (f"这是第 {i}/{len(parts)} 段，覆盖 {lo:.0f}-{hi:.0f} 秒，只整理这一段。" if len(parts) > 1 else ""))
-        task = TASK.format(ctx=ctx, scenes=sc or "无", cues=cue_text,
+        task = TASK.format(ctx=ctx, scenes=sc or "无", cues=cue_text, granularity=granularity,
                            demo_hint=prof.get("demo_hint", "值得反复看/听的示范片段"),
                            figure_hint=prof.get("figure_hint", "最有代表性的画面"),
                            **prof["sections"])
@@ -123,7 +129,7 @@ def normalize(data: dict, duration: float) -> dict:
         secs.append(sec)
     secs.sort(key=lambda s: s["start"])
     out = {"title": data.get("title") or "课程笔记", "summary": data.get("summary", ""), "sections": secs}
-    for key in ("one_liner", "summary_points", "chapters", "practice", "quiz", "review", "quality"):
+    for key in ("one_liner", "summary_points", "chapters", "homework", "practice", "quiz", "review", "quality"):
         if key in data:
             out[key] = data[key]
     return out

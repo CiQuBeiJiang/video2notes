@@ -151,33 +151,7 @@ def main() -> int:
     analyze.assign_ids(notes)
     print(f"  · {len(notes['sections'])} 个小节，{sum(1 for _ in analyze.iter_items(notes))} 条内容")
 
-    step("5/9 整理结构（分章、去重、摘要、复习）")
-    if use_llm:
-        organize.organize(notes, prof, cl=cl, model=model, cache_dir=llm_cache, force=redo, usage=usage)
-    else:
-        organize.default_structure(notes)
-    print(f"  · {len(notes['chapters'])} 章")
-
-    step("6/9 审核")
-    quality = {"lines": len(segs), "suspect_lines": n_suspect, "proofread": pr}
-    if use_llm and not args.no_review:
-        review_model = llm.pick_review_model(cl, model)
-        rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
-                           force=redo, usage=usage)
-        quality["review"] = rv
-        print(f"  · 标记 {len(rv['issues'])} 条，补充 {rv['added']} 条（审核模型：{review_model}）")
-    else:
-        quality["review_skipped"] = True
-        print("  · 已跳过")
-
-    step("7/9 证据校验（本地）")
-    quality["evidence"] = evidence.check(notes, segs)
-    ev = quality["evidence"]
-    print(f"  · {ev['items']} 条内容：无依据 {ev['no_evidence']}，对不上 {ev['weak_evidence']}，"
-          f"依据可疑 {ev['low_confidence']}")
-    notes["quality"] = quality
-
-    step("8/9 DeepSeek 视觉选帧")
+    step("5/9 DeepSeek 视觉选帧（课件文字也会交给整理）")
     if args.no_llm or args.no_vision:
         print("  · 已跳过")
     else:
@@ -197,6 +171,32 @@ def main() -> int:
             print(f"  · {len(selections)}/{len(notes['sections'])} 个小节使用真实画面说明")
         except Exception as e:  # Vision is optional; retain transcript-inferred figures on failure.
             print(f"  · 视觉选帧不可用，沿用文字推断：{e}")
+
+    step("6/9 整理结构（合并小节、分章、去重、摘要、复习）")
+    if use_llm:
+        organize.organize(notes, prof, cl=cl, model=model, cache_dir=llm_cache, force=redo, usage=usage)
+    else:
+        organize.default_structure(notes)
+    print(f"  · {len(notes['sections'])} 个小节，{len(notes['chapters'])} 章")
+
+    step("7/9 审核")
+    quality = {"lines": len(segs), "suspect_lines": n_suspect, "proofread": pr}
+    if use_llm and not args.no_review:
+        review_model = llm.pick_review_model(cl, model)
+        rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
+                           force=redo, usage=usage)
+        quality["review"] = rv
+        print(f"  · 标记 {len(rv['issues'])} 条，补充 {rv['added']} 条（审核模型：{review_model}）")
+    else:
+        quality["review_skipped"] = True
+        print("  · 已跳过")
+
+    step("8/9 证据校验（本地）")
+    quality["evidence"] = evidence.check(notes, segs)
+    ev = quality["evidence"]
+    print(f"  · {ev['items']} 条内容：无依据 {ev['no_evidence']}，对不上 {ev['weak_evidence']}，"
+          f"依据可疑 {ev['low_confidence']}")
+    notes["quality"] = quality
 
     step("9/9 截取关键帧、示范音频并生成笔记")
     for i, s in enumerate(notes["sections"], 1):
