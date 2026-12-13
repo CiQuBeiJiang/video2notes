@@ -58,6 +58,14 @@ def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
                 for it in s[kind]:
                     ev = ",".join(str(x) for x in it["ev"]) or "无"
                     rows.append(f"  {it['id']} | #{ev} | {it['text']}")
+        if i == len(parts) and len(parts) > 1 and (notes.get("homework") or notes.get("practice")
+                                                   or notes.get("quiz")):
+            # The lesson-wide lists draw on the whole lesson but only the last chunk is above, so
+            # give the reviewer every note item as their reference instead of the missing transcript.
+            rows.append("（下面的课后作业、练习和自测题汇总自全课，上面转写稿只是最后一段；请对照这份全课笔记核对，"
+                        "笔记和转写稿里都没有的内容才算 unsupported）")
+            for si, s in enumerate(notes["sections"], 1):
+                rows.append(f"  全课笔记·小节 {si}：" + "；".join(it["text"] for kind in ITEM_KINDS for it in s[kind]))
         if i == len(parts):  # the lesson-wide review list goes with the last chunk
             for p in notes.get("homework") or []:
                 rows.append(f"  {p['id']} | 课后作业 | {p['text']}")
