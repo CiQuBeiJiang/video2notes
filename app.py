@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import threading
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import webview
 
-from v2n.webapp import STATE, make_server
+from v2n.webapp import STATE, list_lessons, make_server, remember_lesson
 
 VIDEO_TYPES = ("视频文件 (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm)", "所有文件 (*.*)")
 
@@ -52,6 +53,39 @@ class Api:
             _open(result)
         return True
 
+    def add_lesson(self) -> dict | None:
+        """Pick an existing *_notes folder and add it to the sidebar."""
+        paths = self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not paths:
+            return None
+        try:
+            return remember_lesson(Path(paths[0]))
+        except ValueError as exc:
+            return {"error": str(exc)}
+
+    def open_lesson(self, index: int, fmt: str = "") -> bool:
+        lessons = list_lessons()
+        if not 0 <= index < len(lessons):
+            return False
+        lesson = lessons[index]
+        fmt = fmt if fmt in lesson["formats"] else (lesson["formats"] or ["md"])[0]
+        if fmt == "html":
+            webview.create_window(lesson["title"], f"{self.base_url}/lesson/{index}/notes.html",
+                                  width=960, height=900)
+        else:
+            _open(Path(lesson["out"]) / f"notes.{fmt}")
+        return True
+
+    def reveal_lesson(self, index: int) -> bool:
+        lessons = list_lessons()
+        if not 0 <= index < len(lessons):
+            return False
+        subprocess.run(["open", str(lessons[index]["out"])], check=False)
+        return True
+
+    def set_title(self, title: str) -> None:
+        self.window.set_title(title or "课程笔记")
+
     def reveal_output(self) -> bool:
         out = STATE.out
         if out is None or not out.exists():
@@ -81,15 +115,40 @@ def main() -> None:
     base = f"http://127.0.0.1:{port}"
 
     api = Api(base)
-    api.window = webview.create_window("Video2Notes · 声乐课视频整理台", base, js_api=api,
-                                       width=1280, height=860, min_size=(900, 640))
+    api.window = webview.create_window("课程笔记", base, js_api=api, width=1040, height=720,
+                                       min_size=(820, 560), vibrancy=True, transparent=True)
+
+    def after_start():
+        # Runs on its own thread once the GUI loop is up; doing this inside a `loaded` handler
+        # stalls pywebview's JS bridge.
+        api.window.events.loaded.wait()
+        _accept_drops(api.window)
 
     def on_closed():
         STATE.stop()  # don't leave a transcription running after the window is gone
         server.shutdown()
 
     api.window.events.closed += on_closed
-    webview.start()
+    webview.start(after_start)
+
+
+def _accept_drops(window) -> None:
+    """Dropping a video anywhere on the window fills in its full path."""
+    try:
+        from webview.dom import DOMEventHandler
+    except ImportError:
+        return
+
+    def on_drop(e):
+        files = (e.get("dataTransfer") or {}).get("files") or []
+        path = files[0].get("pywebviewFullPath") if files else None
+        if path:
+            window.evaluate_js(f"window.setVideo && window.setVideo({json.dumps(path)})")
+
+    try:
+        window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
+    except Exception:  # Drag and drop is a convenience; the 选择… button still works.
+        pass
 
 
 if __name__ == "__main__":

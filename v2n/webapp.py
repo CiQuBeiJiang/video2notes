@@ -22,6 +22,54 @@ from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = ROOT / "web"
+HISTORY = ROOT / "user_data" / "history.json"
+
+
+# ---- Lessons already turned into notes (the window's sidebar) ----
+
+def _lesson_info(out: Path) -> dict | None:
+    """Title, one-liner and counts from a finished output folder, or None if it has no notes."""
+    notes_json = out / "notes.json"
+    if not notes_json.is_file():
+        return None
+    try:
+        notes = json.loads(notes_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    fmts = [f for f in ("html", "md") if (out / f"notes.{f}").is_file()]
+    return {
+        "out": str(out),
+        "title": str(notes.get("title") or out.name.removesuffix("_notes")),
+        "one_liner": str(notes.get("one_liner") or ""),
+        "sections": len(notes.get("sections") or []),
+        "chapters": len(notes.get("chapters") or []),
+        "formats": fmts,
+        "updated": datetime.fromtimestamp(notes_json.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+def _history_paths() -> list[str]:
+    try:
+        data = json.loads(HISTORY.read_text(encoding="utf-8"))
+        return [str(p) for p in data if isinstance(p, str)]
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def remember_lesson(out: Path) -> dict:
+    info = _lesson_info(out.expanduser().resolve())
+    if info is None:
+        raise ValueError("这个文件夹里没有生成好的笔记（找不到 notes.json）")
+    paths = [p for p in _history_paths() if p != info["out"]]
+    paths.insert(0, info["out"])
+    HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    HISTORY.write_text(json.dumps(paths, ensure_ascii=False, indent=2), encoding="utf-8")
+    return info
+
+
+def list_lessons() -> list[dict]:
+    lessons = [_lesson_info(Path(p)) for p in _history_paths()]
+    return [x for x in lessons if x]
 
 
 def _now() -> str:
@@ -169,6 +217,11 @@ class JobState:
                 self.status = "completed"
                 self.progress = 100.0
                 self.stage = "处理完成"
+                if self.out is not None:
+                    try:
+                        remember_lesson(self.out)
+                    except (OSError, ValueError):
+                        pass
             else:
                 self.status = "failed"
                 self.stage = "处理失败"
@@ -278,8 +331,18 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == "/api/status":
             self._json(STATE.snapshot())
+        elif path == "/api/lessons":
+            self._json({"lessons": list_lessons()})
         elif path.startswith("/output/"):
             self._serve_output(unquote(path[len("/output/"):]))
+        elif path.startswith("/lesson/"):
+            # /lesson/<n>/<file>: a file from the n-th remembered lesson
+            index, _, rest = path[len("/lesson/"):].partition("/")
+            paths = _history_paths()
+            if not index.isdigit() or int(index) >= len(paths):
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._serve_from(Path(paths[int(index)]), unquote(rest))
         else:
             relative = "index.html" if path == "/" else unquote(path.lstrip("/"))
             self._serve_static(relative)
@@ -294,6 +357,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/run":
                 STATE.start(payload)
                 self._json({"ok": True, "status": STATE.snapshot()}, HTTPStatus.ACCEPTED)
+            elif path == "/api/lessons":
+                self._json({"ok": True, "lesson": remember_lesson(Path(str(payload.get("out") or "")))})
             elif path == "/api/stop":
                 self._json({"ok": STATE.stop()})
             elif path == "/api/key":
@@ -327,10 +392,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send_file(target)
 
     def _serve_output(self, relative: str) -> None:
-        root = STATE.out.resolve() if STATE.out else None
-        if root is None:
+        if STATE.out is None:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
+        self._serve_from(STATE.out, relative)
+
+    def _serve_from(self, folder: Path, relative: str) -> None:
+        root = folder.resolve()
         target = (root / relative).resolve()
         if root not in target.parents or not target.is_file():
             self.send_error(HTTPStatus.NOT_FOUND)
