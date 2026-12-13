@@ -68,7 +68,7 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     out_text = str(payload.get("out") or "").strip()
     out = Path(out_text).expanduser().resolve() if out_text \
         else video.with_name(f"{video.stem}_notes")
-    fmt = str(payload.get("format") or "html")
+    fmt = str(payload.get("format") or "md")
     if fmt not in {"html", "md"}:
         raise ValueError("输出格式必须是 html 或 md")
     model = str(payload.get("model") or "turbo").strip()
@@ -110,7 +110,7 @@ class JobState:
         self.stage = "等待开始"
         self.logs: deque[str] = deque(maxlen=500)
         self.out: Path | None = None
-        self.fmt = "html"
+        self.fmt = "md"
         self.started_at: str | None = None
         self.finished_at: str | None = None
         self.returncode: int | None = None
@@ -231,10 +231,34 @@ class JobState:
 STATE = JobState()
 
 
+def allowed_hosts(port: int) -> set[str]:
+    return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Video2Notes/1.0"
 
+    def _origin_ok(self, post: bool) -> bool:
+        """Block other websites from driving this server (CSRF / DNS rebinding).
+
+        Host must be our loopback address; POSTs must be JSON (cross-site JSON needs a CORS
+        preflight, which we never answer) and, if the browser sends Origin, it must be ours."""
+        hosts = allowed_hosts(self.server.server_address[1])
+        if self.headers.get("Host", "") not in hosts:
+            return False
+        if post:
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                return False
+            origin = self.headers.get("Origin")
+            if origin and origin not in {f"http://{h}" for h in hosts}:
+                return False
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
+        if not self._origin_ok(post=False):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
         path = urlparse(self.path).path
         if path == "/api/config":
             self._json({
@@ -251,6 +275,9 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_static(relative)
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._origin_ok(post=True):
+            self._json({"error": "拒绝来自其他网页的请求"}, HTTPStatus.FORBIDDEN)
+            return
         path = urlparse(self.path).path
         try:
             payload = self._read_json()
@@ -323,13 +350,19 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        raise SystemExit("只允许监听本机地址")
+    return ThreadingHTTPServer((host, port), Handler)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Video2Notes 本地操作页面")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
     args = parser.parse_args()
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server = make_server(args.host, args.port)
     url = f"http://{args.host}:{args.port}"
     print(f"Video2Notes 控制台：{url}")
     print("按 Ctrl+C 停止服务")

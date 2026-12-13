@@ -30,20 +30,26 @@
 
       <form id="run-form">
         <label for="video">视频文件路径</label>
-        <input id="video" name="video" type="text" autocomplete="off"
-               placeholder="/Users/you/Movies/lesson.mp4" required>
-        <p class="hint">粘贴本机完整路径。视频不会上传到网页服务器。</p>
+        <div class="path-row">
+          <input id="video" name="video" type="text" autocomplete="off"
+                 placeholder="/Users/you/Movies/lesson.mp4" required>
+          <button id="pick-video" class="secondary desktop-only" type="button">选择…</button>
+        </div>
+        <p class="hint"><span class="desktop-only">点「选择…」或</span>粘贴本机完整路径。视频只在本机处理。</p>
 
         <label for="out">输出目录</label>
-        <input id="out" name="out" type="text" autocomplete="off"
-               placeholder="留空则在视频旁生成 *_notes">
+        <div class="path-row">
+          <input id="out" name="out" type="text" autocomplete="off"
+                 placeholder="留空则在视频旁生成 *_notes">
+          <button id="pick-out" class="secondary desktop-only" type="button">选择…</button>
+        </div>
 
         <div class="field-grid three">
           <div>
             <label for="format">笔记格式</label>
             <select id="format" name="format">
-              <option value="html" selected>HTML · 可试听</option>
-              <option value="md">Markdown</option>
+              <option value="md" selected>Markdown</option>
+              <option value="html">HTML · 可试听</option>
             </select>
           </div>
           <div>
@@ -81,7 +87,10 @@
             </div>
             <div>
               <label for="cue-library">自定义提示词库</label>
-              <input id="cue-library" type="text" placeholder="留空使用默认词库">
+              <div class="path-row">
+                <input id="cue-library" type="text" placeholder="留空使用默认词库">
+                <button id="pick-cues" class="secondary desktop-only" type="button">选择…</button>
+              </div>
             </div>
             <label class="switch-row"><input id="force" type="checkbox"><span>忽略全部缓存</span></label>
             <label class="switch-row"><input id="no-llm" type="checkbox"><span>无 LLM 测试模式</span></label>
@@ -141,7 +150,10 @@
 
       <div class="log-heading">
         <h3>实时日志</h3>
-        <a id="result-link" class="result-link disabled" href="#" target="_blank">打开结果</a>
+        <div class="result-actions">
+          <a id="reveal-link" class="result-link disabled desktop-only" href="#">在 Finder 中显示</a>
+          <a id="result-link" class="result-link disabled" href="#" target="_blank">打开结果</a>
+        </div>
       </div>
       <pre id="logs" class="logs" aria-live="polite">等待任务开始…</pre>
     </section>

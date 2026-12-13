@@ -35,5 +35,50 @@ class WebAppTests(unittest.TestCase):
             self.assertIn("DEEPSEEK_MODEL=flash", text)
 
 
+class OriginCheckTests(unittest.TestCase):
+    """Other websites must not be able to drive the local server."""
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        from v2n.webapp import make_server
+        cls.server = make_server("127.0.0.1", 0)
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def _req(self, method, path, headers=None, body=None):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        conn.putrequest(method, path, skip_host=True)
+        for k, v in (headers or {}).items():
+            conn.putheader(k, v)
+        data = body.encode() if body else b""
+        conn.putheader("Content-Length", str(len(data)))
+        conn.endheaders(data)
+        return conn.getresponse().status
+
+    def test_same_origin_allowed(self):
+        host = f"127.0.0.1:{self.port}"
+        self.assertEqual(self._req("GET", "/api/status", {"Host": host}), 200)
+        self.assertEqual(self._req("POST", "/api/stop", {
+            "Host": host, "Origin": f"http://{host}", "Content-Type": "application/json"}, "{}"), 200)
+
+    def test_rebound_host_rejected(self):
+        self.assertEqual(self._req("GET", "/api/status", {"Host": f"evil.example:{self.port}"}), 403)
+
+    def test_cross_site_form_rejected(self):
+        host = f"127.0.0.1:{self.port}"
+        self.assertEqual(self._req("POST", "/api/key", {
+            "Host": host, "Origin": "https://evil.example", "Content-Type": "text/plain"},
+            '{"key": "sk-attacker-key-123"}'), 403)
+        self.assertEqual(self._req("POST", "/api/key", {
+            "Host": host, "Origin": "https://evil.example", "Content-Type": "application/json"},
+            '{"key": "sk-attacker-key-123"}'), 403)
+
+
 if __name__ == "__main__":
     unittest.main()

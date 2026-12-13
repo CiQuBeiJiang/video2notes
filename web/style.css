@@ -188,3 +188,11 @@ footer { padding: 0 32px 30px; text-align: center; color: #707883; font-size: .8
   .field-grid.three, .switch-grid, .advanced-grid, .metrics { grid-template-columns: 1fr; }
   .brand p { display: none; }
 }
+
+/* Native desktop window (app.py): file pickers and Finder links */
+.desktop-only { display: none; }
+body.desktop .desktop-only { display: initial; }
+.path-row { display: flex; gap: 8px; align-items: stretch; }
+.path-row input { flex: 1; min-width: 0; }
+.path-row button { white-space: nowrap; padding-inline: 14px; }
+.result-actions { display: flex; gap: 16px; }

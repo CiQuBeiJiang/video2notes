@@ -121,6 +121,7 @@ async function refreshStatus() {
       link.href = "#";
       link.classList.add("disabled");
     }
+    $("reveal-link").classList.toggle("disabled", !state.out);
   } catch (error) {
     setChip($("job-status"), "连接中断", "bad");
   }
@@ -129,3 +130,28 @@ async function refreshStatus() {
 loadConfig();
 refreshStatus();
 setInterval(refreshStatus, 1000);
+
+// ---- Native desktop window (app.py, pywebview) ----
+let desktop = null;
+function enableDesktop() {
+  if (desktop || !window.pywebview?.api) return;
+  desktop = window.pywebview.api;
+  document.body.classList.add("desktop");
+  const pick = (button, field, fn) => $(button).addEventListener("click", async () => {
+    const path = await desktop[fn]();
+    if (path) $(field).value = path;
+  });
+  pick("pick-video", "video", "pick_video");
+  pick("pick-out", "out", "pick_folder");
+  pick("pick-cues", "cue-library", "pick_json");
+  $("result-link").addEventListener("click", (event) => {
+    event.preventDefault();
+    desktop.open_result();
+  });
+  $("reveal-link").addEventListener("click", (event) => {
+    event.preventDefault();
+    desktop.reveal_output();
+  });
+}
+window.addEventListener("pywebviewready", enableDesktop);
+enableDesktop();

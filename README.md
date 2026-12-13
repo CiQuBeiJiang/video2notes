@@ -16,7 +16,7 @@ python v2n.py lesson.mp4
 | `assets/audio/` | 示范片段（m4a） |
 | `transcript.txt` | 带时间戳的完整转写稿 |
 | `usage.json` | 每次运行的 API 调用、重试、缓存、Token 与峰谷费用估算 |
-| `notes.json`、`cache/` | 结构化结果与缓存（转写、镜头、LLM 分析） |
+| `notes.json`、`cache/` | 结构化结果与缓存（转写、镜头、LLM 分析）。改了提示词库后请加 `--reanalyze`，总分析缓存不会自动失效 |
 
 ## 流程
 
@@ -39,14 +39,25 @@ cp .env.example .env           # 然后在 .env 里填 DEEPSEEK_API_KEY
 
 `.env` 已在 `.gitignore` 中，不会被提交。第一次转写会从 Hugging Face 下载 Whisper 模型（turbo 约 1.6 GB）。
 
-## 本地操作页面
+## 桌面窗口（推荐）
 
 ```bash
 cd video2notes
+.venv/bin/python app.py          # 直接打开独立窗口
+scripts/make_app.sh              # 或生成可双击的 dist/Video2Notes.app，拖进「应用程序」/ Dock
+```
+
+独立的原生 macOS 窗口（pywebview / WKWebView），不需要浏览器：可以用「选择…」按钮挑视频、输出目录和提示词库；
+完成后「打开结果」会在新窗口里打开 HTML 笔记（音频可播放），Markdown 则用系统默认编辑器打开；「在 Finder 中显示」定位输出文件。
+关闭窗口会同时停止正在运行的任务。`.app` 的运行日志在 `~/Library/Logs/Video2Notes.log`。项目文件夹移动后需重新运行 `make_app.sh`。
+
+## 浏览器版本地页面
+
+```bash
 .venv/bin/python web.py
 ```
 
-浏览器会打开 `http://127.0.0.1:8765`。粘贴本机视频路径后，可以选择输出格式、Whisper 模型、
+浏览器会打开 `http://127.0.0.1:8765`。服务只接受来自本机地址、JSON 格式的请求，其他网页无法操控它。粘贴本机视频路径后，可以选择输出格式、Whisper 模型、
 视觉选帧和缓存重跑选项，并实时查看处理日志、Token 与费用。页面只监听本机地址，视频不会上传到页面；
 开启视觉选帧时，候选截图仍会发送给 `.env` 中配置的模型服务。
 
