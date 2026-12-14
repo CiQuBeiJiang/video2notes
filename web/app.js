@@ -1,16 +1,20 @@
 const $ = (id) => document.getElementById(id);
+const APP_NAME = "课刻";
+const PRIORITY_WORDS = /(必须|务必|不要|避免|记住|重点|关键|核心|注意|结论|作业|警惕|不能|切勿)/;
 
 const statusLabels = {
   idle: "空闲", running: "运行中", stopping: "正在停止",
   stopped: "已停止", completed: "已完成", failed: "失败",
 };
-const headings = { idle: "还没开始", completed: "全部完成", failed: "没能完成", stopped: "已停止" };
 
-let view = "new";          // new | run | lesson
+let view = "new";
 let lessons = [];
 let selectedLesson = -1;
-let lastState = { status: "idle" };
+let currentLesson = null;
+let lastState = { status: "idle", logs: [] };
 let desktop = null;
+let previewVersion = 0;
+let readingMode = localStorage.getItem("keke-reading-mode") || "stream";
 
 async function request(path, options = {}) {
   const response = await fetch(path, {
@@ -18,91 +22,140 @@ async function request(path, options = {}) {
     ...options,
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || `请求失败：${response.status}`);
+  if (!response.ok) throw new Error(data.error || "请求失败：" + response.status);
   return data;
 }
 
-const number = (v) => new Intl.NumberFormat("zh-CN").format(v || 0);
-const fileName = (p) => p.split("/").filter(Boolean).pop() || p;
-const dirName = (p) => p.split("/").slice(0, -1).join("/") || "/";
+const number = (value) => new Intl.NumberFormat("zh-CN").format(value || 0);
+const fileName = (path) => path.split("/").filter(Boolean).pop() || path;
+const assetUrl = (index, path) => "/lesson/" + index + "/" +
+  String(path).split("/").map(encodeURIComponent).join("/");
+const formatTime = (seconds) => {
+  const value = Math.max(0, Math.round(Number(seconds) || 0));
+  const h = Math.floor(value / 3600);
+  const m = Math.floor((value % 3600) / 60);
+  const s = value % 60;
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0")
+    : m + ":" + String(s).padStart(2, "0");
+};
 
 function setTone(element, base, label, tone) {
   element.textContent = label;
-  element.className = `${base} ${tone}`.trim();
+  element.className = (base + " " + tone).trim();
 }
 
-// ---- Views ----
 function setTitle(text) {
-  $("view-title").textContent = text;
-  document.title = text ? `${text} · 课程笔记` : "课程笔记";
-  desktop?.set_title(text === "新笔记" ? "课程笔记" : text);
+  $("view-title").textContent = APP_NAME;
+  document.title = text && text !== "新笔记" ? text + " · " + APP_NAME : APP_NAME;
+  desktop?.set_title(APP_NAME);
 }
 
 function show(next) {
   view = next;
-  for (const name of ["new", "run", "lesson"]) $(`view-${name}`).hidden = name !== next;
+  for (const name of ["new", "run", "lesson"]) $("view-" + name).hidden = name !== next;
   $("nav-new").classList.toggle("selected", next !== "lesson");
-  document.querySelectorAll("#lessons button").forEach((b, i) =>
-    b.classList.toggle("selected", next === "lesson" && i === selectedLesson));
-  setTitle(next === "lesson" ? (lessons[selectedLesson]?.title || "")
-    : next === "run" ? (lastState.status === "completed" ? "笔记已生成" : "正在生成笔记")
-    : "新笔记");
+  document.querySelectorAll("#lessons button").forEach((button, index) => {
+    button.classList.toggle("selected", next === "lesson" && index === selectedLesson);
+  });
+  setTitle(next === "lesson" ? (lessons[selectedLesson]?.title || "课程笔记")
+    : next === "run" ? "正在生成笔记" : "新笔记");
 }
 
 $("nav-new").addEventListener("click", () => {
-  const busy = ["running", "stopping"].includes(lastState.status);
-  show(busy ? "run" : "new");
+  show(["running", "stopping"].includes(lastState.status) ? "run" : "new");
 });
 
-// ---- Video choice ----
+// ---- Video choice and real local preview ----
 window.setVideo = (path) => {
   $("video").value = path || "";
   renderVideo();
   if (path) show("new");
 };
 
-function renderVideo() {
+async function renderVideo() {
   const path = $("video").value.trim();
-  $("dropzone").classList.toggle("chosen", Boolean(path));
-  $("drop-empty").hidden = Boolean(path);
-  $("drop-chosen").hidden = !path;
-  $("video-name").textContent = path ? fileName(path) : "";
-  $("video-dir").textContent = path ? dirName(path) : "";
+  const chosen = Boolean(path);
+  const version = ++previewVersion;
+  $("dropzone").classList.toggle("chosen", chosen);
+  $("drop-empty").hidden = chosen;
+  $("drop-chosen").hidden = !chosen;
+  $("selected-meta").hidden = !chosen;
+  $("video").classList.toggle("has-value", chosen);
+  if (!chosen) {
+    $("video-preview").removeAttribute("src");
+    $("run-preview").removeAttribute("src");
+    $("video-duration").textContent = "";
+    $("video-duration-player").textContent = "--:--";
+    return;
+  }
+
+  $("video-name").textContent = fileName(path);
+  $("run-filename").textContent = fileName(path);
+  $("video-duration").textContent = "读取时长…";
+  $("preview-loading").hidden = false;
+  $("video-preview").classList.remove("loaded");
+  const preview = "/api/video-preview?path=" + encodeURIComponent(path) + "&v=" + version;
+  $("video-preview").src = preview;
+  $("run-preview").src = preview;
+  try {
+    const meta = await request("/api/video-meta?path=" + encodeURIComponent(path));
+    if (version !== previewVersion) return;
+    $("video-duration").textContent = meta.duration;
+    $("video-duration-player").textContent = meta.duration;
+    $("run-time").textContent = meta.duration;
+  } catch {
+    if (version === previewVersion) $("video-duration").textContent = "无法读取时长";
+  }
 }
+
+$("video-preview").addEventListener("load", () => {
+  $("video-preview").classList.add("loaded");
+  $("preview-loading").hidden = true;
+});
+$("video-preview").addEventListener("error", () => {
+  $("preview-loading").hidden = false;
+  $("preview-loading").querySelector("p").textContent = "暂时无法显示预览，仍可正常生成笔记";
+});
 $("video").addEventListener("input", renderVideo);
 
 const zone = $("dropzone");
-["dragenter", "dragover"].forEach((t) => zone.addEventListener(t, (e) => {
-  e.preventDefault();
+["dragenter", "dragover"].forEach((type) => zone.addEventListener(type, (event) => {
+  event.preventDefault();
   zone.classList.add("over");
 }));
-["dragleave", "drop"].forEach((t) => zone.addEventListener(t, (e) => {
-  e.preventDefault();
+["dragleave", "drop"].forEach((type) => zone.addEventListener(type, (event) => {
+  event.preventDefault();
   zone.classList.remove("over");
 }));
-// The full path of a dropped file is only visible to the desktop app (app.py fills it in);
-// in a plain browser, say so instead of failing silently.
 zone.addEventListener("drop", () => {
-  if (!desktop) $("form-message").textContent = "浏览器里拿不到文件的完整路径，请把路径粘贴到下面。";
+  if (!desktop) $("form-message").textContent = "浏览器无法取得完整文件路径，请在下方粘贴路径。";
 });
-document.addEventListener("dragover", (e) => e.preventDefault());
-document.addEventListener("drop", (e) => e.preventDefault());
+document.addEventListener("dragover", (event) => event.preventDefault());
+document.addEventListener("drop", (event) => event.preventDefault());
 
-// ---- Config / API key ----
+// ---- Config and settings ----
 async function loadConfig() {
   try {
     const config = await request("/api/config");
     setTone($("api-status"), "api-status",
-      config.api_key_configured ? "DeepSeek 已连接" : "还没填 API Key", config.api_key_configured ? "good" : "bad");
-    if (!config.api_key_configured) document.querySelector(".advanced").open = true;
+      config.api_key_configured ? "DeepSeek 已连接" : "还没填 API Key",
+      config.api_key_configured ? "good" : "bad");
+    if (!config.api_key_configured) $("advanced").open = true;
     if (!config.ffmpeg_available) {
-      $("form-message").textContent = "这台 Mac 上没找到 FFmpeg，先在终端运行 brew install ffmpeg。";
+      $("form-message").textContent = "这台 Mac 上没找到 FFmpeg，请先安装后再处理视频。";
     }
-  } catch (error) {
+  } catch {
     setTone($("api-status"), "api-status", "连接不上本机服务", "bad");
   }
 }
 
+$("close-settings").addEventListener("click", () => { $("advanced").open = false; });
+$("reading-mode").value = readingMode;
+$("reading-mode").addEventListener("change", () => {
+  readingMode = $("reading-mode").value === "section" ? "section" : "stream";
+  localStorage.setItem("keke-reading-mode", readingMode);
+  if (currentLesson && view === "lesson") renderNotes(currentLesson);
+});
 $("save-key").addEventListener("click", async () => {
   const key = $("api-key").value.trim();
   $("form-message").textContent = "";
@@ -115,7 +168,6 @@ $("save-key").addEventListener("click", async () => {
   }
 });
 
-// ---- Run ----
 function payloadFromForm() {
   return {
     video: $("video").value.trim(),
@@ -146,6 +198,7 @@ $("run-form").addEventListener("submit", async (event) => {
   }
   try {
     await request("/api/run", { method: "POST", body: JSON.stringify(payloadFromForm()) });
+    $("run-filename").textContent = fileName($("video").value);
     show("run");
     await refreshStatus();
   } catch (error) {
@@ -155,150 +208,432 @@ $("run-form").addEventListener("submit", async (event) => {
 
 $("stop-button").addEventListener("click", async () => {
   try { await request("/api/stop", { method: "POST", body: "{}" }); }
-  catch (error) { $("logs").textContent += `\n${error.message}`; }
+  catch (error) { $("logs").textContent += "\n" + error.message; }
 });
+$("background-button").addEventListener("click", () => show("new"));
 
-// ---- Progress ----
-const stepItems = [...document.querySelectorAll("#steps li")];
+// ---- Four-stage progress ----
+function phaseIndex(step) {
+  if (step <= 1) return 0;
+  if (step <= 3) return 1;
+  if (step <= 5) return 2;
+  return 3;
+}
 
-function renderSteps(state) {
-  const share = 100 / (state.steps || stepItems.length);
-  const finished = state.status === "completed";
-  stepItems.forEach((li, i) => {
-    const n = i + 1;
-    const current = !finished && n === state.step;
-    li.classList.toggle("done", finished || n < state.step);
-    li.classList.toggle("current", current);
-    li.classList.toggle("failed", current && state.status === "failed");
-    let bar = li.querySelector(".step-bar");
-    if (current && state.status === "running") {
-      if (!bar) {
-        bar = document.createElement("span");
-        bar.className = "step-bar";
-        bar.innerHTML = "<i></i>";
-        li.append(bar);
-      }
-      const within = ((state.progress || 0) - (n - 1) * share) / share * 100;
-      bar.firstChild.style.width = `${Math.max(4, Math.min(within, 100))}%`;
-    } else if (bar) {
-      bar.remove();
-    }
+function renderPhases(state) {
+  const active = state.status === "completed" ? 4 : phaseIndex(state.step || 1);
+  [...$("phases").children].forEach((item, index) => {
+    const done = state.status === "completed" || index < active;
+    const current = state.status !== "completed" && index === active;
+    item.classList.toggle("done", done);
+    item.classList.toggle("current", current);
+    item.classList.toggle("failed", current && state.status === "failed");
+    item.querySelector("i").textContent = done ? "✓" : String(index + 1);
   });
 }
 
-function lessonMeta(l) {
-  const parts = [];
-  if (l.chapters) parts.push(`${l.chapters} 章`);
-  if (l.sections) parts.push(`${l.sections} 节`);
-  parts.push(l.updated);
-  return parts.join("，");
+function activityFromLogs(logs) {
+  const useful = (logs || [])
+    .map((line) => line.replace(/^\s*[·▶]\s*/, "").trim())
+    .filter((line) => line && !/^\d+%/.test(line) && !line.startsWith("视频：") && !line.startsWith("输出："));
+  return [...new Set(useful)].slice(-4);
+}
+
+function cueCount(logs) {
+  for (const line of [...(logs || [])].reverse()) {
+    const match = line.match(/命中\s*(\d+)\s*条视觉提示语/);
+    if (match) return Number(match[1]);
+  }
+  return 0;
+}
+
+function renderActivity(state) {
+  const lines = activityFromLogs(state.logs);
+  const list = $("activity-list");
+  list.replaceChildren(...(lines.length ? lines : ["正在准备课程文件…"]).map((text) => {
+    const item = document.createElement("li");
+    item.textContent = text;
+    return item;
+  }));
+  const cues = cueCount(state.logs);
+  $("cue-summary").hidden = !cues;
+  $("cue-count").textContent = cues + " 处";
 }
 
 async function refreshStatus() {
   let state;
   try {
     state = await request("/api/status");
-  } catch (error) {
+  } catch {
     setTone($("job-status"), "state", "连接中断", "bad");
     return;
   }
-  const was = lastState.status;
+  const previous = lastState.status;
   lastState = state;
   const running = ["running", "stopping"].includes(state.status);
+  const progress = Math.max(0, Math.min(100, Math.round(state.progress || 0)));
+
   $("nav-running").hidden = !running;
   $("run-button").disabled = running;
   $("stop-button").disabled = !running;
   $("stop-button").hidden = !running;
-
-  $("stage").textContent = running ? (state.stage || "正在启动") : (headings[state.status] || state.stage);
-  $("progress-text").textContent = state.status === "idle" ? "" : `${Math.round(state.progress || 0)}%`;
+  $("stage").textContent = state.stage || "正在启动";
+  $("progress-text").textContent = progress + "%";
+  $("phase-percent").textContent = progress + "%";
+  $("timeline-progress").style.width = progress + "%";
+  $("progress-summary").textContent = running ? "已完成 " + progress + "%"
+    : (statusLabels[state.status] || state.status);
   $("output-path").textContent = state.out || "";
   $("output-path").title = state.out || "";
-  const tone = state.status === "completed" ? "good" : state.status === "failed" ? "bad" : running ? "running" : "neutral";
+  const tone = state.status === "completed" ? "good"
+    : state.status === "failed" ? "bad" : running ? "running" : "neutral";
   setTone($("job-status"), "state", statusLabels[state.status] || state.status, tone);
-  renderSteps(state);
+  renderPhases(state);
+  renderActivity(state);
 
   const logs = $("logs");
   const atBottom = logs.scrollHeight - logs.scrollTop - logs.clientHeight < 40;
-  logs.textContent = state.logs.length ? state.logs.join("\n") : "还没有日志。";
+  logs.textContent = state.logs?.length ? state.logs.join("\n") : "还没有日志。";
   if (atBottom) logs.scrollTop = logs.scrollHeight;
   if (state.status === "failed") logs.parentElement.open = true;
 
   const totals = state.usage?.latest?.totals || {};
   const cost = totals.estimated_cost_cny || {};
-  $("cost-range").textContent = `¥${(cost.off_peak || 0).toFixed(2)}`;
-  $("cost-detail").textContent = totals.api_calls
-    ? `（闲时价，白天高峰约 ¥${(cost.peak || 0).toFixed(2)}；调用 ${number(totals.api_calls)} 次）` : "";
+  $("cost-range").textContent = "¥" + (cost.off_peak || 0).toFixed(2);
+  $("cost-detail").textContent = totals.api_calls ? "–¥" + (cost.peak || 0).toFixed(2) : "";
+  $("token-detail").textContent = totals.total_tokens
+    ? number(totals.total_tokens) + " tokens · " + number(totals.api_calls) + " 次调用"
+    : "正在统计用量";
 
-  // Finished: show the lesson card on top and add it to the sidebar.
   const done = state.status === "completed" && state.result_url;
-  $("result").hidden = !done;
-  $("result-link").classList.toggle("disabled", !done);
-  $("result-link").href = state.result_url || "#";
-  $("reveal-link").classList.toggle("disabled", !state.out);
-  if (done && was !== "completed") await loadLessons();
-  if (done) {
-    const l = lessons.find((x) => x.out === state.out);
-    $("result-title").textContent = l?.title || "笔记";
-    $("result-line").textContent = l?.one_liner || "";
-    $("result-meta").textContent = l ? lessonMeta(l) : "";
-  }
-  if (view === "run") {
-    const t = done ? "笔记已生成" : running ? "正在生成笔记" : "上一次任务";
-    if ($("view-title").textContent !== t) setTitle(t);
+  if (done && previous !== "completed") {
+    await loadLessons();
+    const index = lessons.findIndex((lesson) => lesson.out === state.out);
+    if (index >= 0) await openLessonView(index);
   }
 }
 
-// ---- Lessons (sidebar) ----
+// ---- Lesson library and reading view ----
 async function loadLessons() {
   try {
     lessons = (await request("/api/lessons")).lessons;
-  } catch (error) {
+  } catch {
     lessons = [];
   }
-  const list = $("lessons");
-  list.replaceChildren(...lessons.map((l, i) => {
+  $("lessons").replaceChildren(...lessons.map((lesson, index) => {
     const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.innerHTML = `<span class="t"></span><span class="d"></span>`;
-    b.querySelector(".t").textContent = l.title;
-    b.querySelector(".d").textContent = l.updated.slice(5);
-    b.title = l.out;
-    b.addEventListener("click", () => openLessonView(i));
-    li.append(b);
+    const button = document.createElement("button");
+    button.type = "button";
+    if (lesson.thumbnail) {
+      const img = document.createElement("img");
+      img.src = assetUrl(index, lesson.thumbnail);
+      img.alt = "";
+      button.append(img);
+    } else {
+      const placeholder = document.createElement("span");
+      placeholder.className = "lesson-thumb";
+      button.append(placeholder);
+    }
+    const copy = document.createElement("span");
+    copy.className = "lesson-copy";
+    const title = document.createElement("strong");
+    title.textContent = lesson.title;
+    const meta = document.createElement("small");
+    meta.textContent = lesson.duration || lesson.updated.slice(5);
+    copy.append(title, meta);
+    button.append(copy);
+    button.title = lesson.out;
+    button.addEventListener("click", () => openLessonView(index));
+    li.append(button);
     return li;
   }));
   $("lessons-empty").hidden = lessons.length > 0;
   if (view === "lesson") show("lesson");
 }
 
-function openLessonView(i) {
-  selectedLesson = i;
-  const l = lessons[i];
-  if (!l) return;
-  $("lesson-title").textContent = l.title;
-  $("lesson-line").textContent = l.one_liner || "";
-  $("lesson-meta").textContent = lessonMeta(l);
-  $("lesson-path").textContent = l.out;
-  const html = l.formats.includes("html");
-  $("lesson-html").hidden = !html;
-  $("lesson-html").href = `/lesson/${i}/notes.html`;
-  $("lesson-md").hidden = !l.formats.includes("md") || !desktop;
-  $("lesson-md").classList.toggle("default", !html);
-  $("lesson-md").classList.toggle("large", !html);
-  show("lesson");
+function lessonMeta(lesson) {
+  const parts = [];
+  if (lesson.duration) parts.push(lesson.duration);
+  if (lesson.sections) parts.push(lesson.sections + " 节");
+  parts.push("已生成笔记");
+  return parts.join(" · ");
 }
 
-$("lesson-md").addEventListener("click", () => desktop?.open_lesson(selectedLesson, "md"));
+async function openLessonView(index) {
+  selectedLesson = index;
+  const summary = lessons[index];
+  if (!summary) return;
+  show("lesson");
+  $("lesson-title").textContent = summary.title;
+  $("lesson-meta").textContent = lessonMeta(summary);
+  const loading = document.createElement("p");
+  loading.textContent = "正在读取笔记…";
+  $("lesson-article").replaceChildren(loading);
+  try {
+    currentLesson = (await request("/api/lesson/" + index)).lesson;
+    renderLesson(currentLesson);
+  } catch (error) {
+    const message = document.createElement("p");
+    message.textContent = error.message;
+    $("lesson-article").replaceChildren(message);
+  }
+}
+
+function renderLesson(lesson) {
+  $("lesson-title").textContent = lesson.title;
+  $("lesson-meta").textContent = lessonMeta(lesson);
+  $("lesson-audit").hidden = !lesson.audit_ok;
+  $("lesson-path").textContent = lesson.out;
+  $("mode-mindmap").hidden = !lesson.has_mindmap && !(lesson.chapters_detail || []).length;
+  $("mode-video").hidden = !lesson.video_available;
+  $("lesson-video-name").textContent = lesson.video_name || "课程视频";
+  $("lesson-video-message").textContent = lesson.video_available ? "" : "没有找到这节课的原视频。";
+  const video = $("lesson-video");
+  if (lesson.video_available) {
+    video.src = "/api/lesson/" + selectedLesson + "/video";
+    if (lesson.thumbnail) video.poster = assetUrl(selectedLesson, lesson.thumbnail);
+  } else {
+    video.removeAttribute("src");
+    video.removeAttribute("poster");
+    video.load();
+  }
+  const usage = lesson.usage || {};
+  $("lesson-usage").textContent = [
+    usage.tokens ? number(usage.tokens) + " tokens" : "",
+    usage.cost_off_peak ? "¥" + usage.cost_off_peak.toFixed(2) : "",
+    lesson.visuals ? lesson.visuals + " 张关键画面" : "",
+  ].filter(Boolean).join(" · ");
+
+  const outline = $("lesson-outline");
+  outline.replaceChildren();
+  const overview = document.createElement("button");
+  overview.type = "button";
+  overview.className = "selected";
+  overview.textContent = "课程概览";
+  overview.addEventListener("click", () => activateOutline(-1, overview));
+  outline.append(overview);
+  (lesson.chapters_detail || []).forEach((chapter) => {
+    const heading = document.createElement("h2");
+    heading.textContent = chapter.title;
+    outline.append(heading);
+    chapter.sections.forEach((sectionIndex) => {
+      const section = lesson.sections_detail[sectionIndex];
+      if (!section) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = section.title;
+      button.addEventListener("click", () => activateOutline(sectionIndex, button));
+      outline.append(button);
+    });
+  });
+  renderMindmap(lesson);
+  renderNotes(lesson);
+  setLessonMode("notes");
+}
+
+function markOutline(selectedButton) {
+  document.querySelectorAll("#lesson-outline button").forEach((button) => {
+    button.classList.toggle("selected", button === selectedButton);
+  });
+}
+
+function activateOutline(index, selectedButton) {
+  markOutline(selectedButton);
+  if (readingMode === "stream") {
+    const target = index < 0 ? $("lesson-article") : $("lesson-section-" + index);
+    target?.scrollIntoView({ behavior: "smooth", block: index < 0 ? "start" : "start" });
+    if (index < 0) $("lesson-article").scrollTop = 0;
+  } else {
+    selectLessonSection(index, selectedButton);
+  }
+}
+
+function noteSummary(text) {
+  const summary = document.createElement("div");
+  summary.className = "note-summary";
+  const label = document.createElement("strong");
+  label.textContent = "重点";
+  const copy = document.createElement("p");
+  copy.textContent = text || "";
+  summary.append(label, copy);
+  return summary;
+}
+
+function pointList(section) {
+  const points = document.createElement("ul");
+  (section.points || []).forEach((point) => {
+    const item = document.createElement("li");
+    item.textContent = point;
+    if (PRIORITY_WORDS.test(point)) item.classList.add("key-point");
+    points.append(item);
+  });
+  return points;
+}
+
+function lessonFigure(section) {
+  if (!section.frame) return null;
+  const figure = document.createElement("figure");
+  const img = document.createElement("img");
+  img.src = assetUrl(selectedLesson, section.frame);
+  img.alt = section.figure.caption || section.title;
+  const caption = document.createElement("figcaption");
+  const captionText = document.createElement("span");
+  captionText.textContent = section.figure.caption || "课程关键画面";
+  const time = document.createElement("button");
+  time.type = "button";
+  time.textContent = "在视频中跳到 " + formatTime(section.figure.time);
+  time.disabled = !currentLesson.video_available;
+  time.addEventListener("click", () => seekLessonVideo(section.figure.time));
+  caption.append(captionText, time);
+  figure.append(img, caption);
+  return figure;
+}
+
+function renderNotes(lesson) {
+  const article = $("lesson-article");
+  article.classList.toggle("stream-reading", readingMode === "stream");
+  if (readingMode !== "stream") {
+    const overview = $("lesson-outline").querySelector("button");
+    selectLessonSection(-1, overview);
+    return;
+  }
+  article.replaceChildren();
+  const title = document.createElement("h2");
+  title.textContent = lesson.title;
+  article.append(title, noteSummary(lesson.one_liner || lesson.summary));
+  (lesson.chapters_detail || []).forEach((chapter, chapterIndex) => {
+    const group = document.createElement("section");
+    group.className = "stream-chapter";
+    const chapterTitle = document.createElement("h2");
+    chapterTitle.textContent = chapter.title;
+    group.append(chapterTitle);
+    chapter.sections.forEach((sectionIndex) => {
+      const section = lesson.sections_detail[sectionIndex];
+      if (!section) return;
+      const block = document.createElement("section");
+      block.className = "stream-section";
+      block.id = "lesson-section-" + sectionIndex;
+      const sectionTitle = document.createElement("h3");
+      sectionTitle.textContent = section.title;
+      block.append(sectionTitle, pointList(section));
+      const figure = lessonFigure(section);
+      if (figure) block.append(figure);
+      group.append(block);
+    });
+    if (chapterIndex === 0) group.classList.add("first");
+    article.append(group);
+  });
+  markOutline($("lesson-outline").querySelector("button"));
+  article.scrollTop = 0;
+}
+
+function selectLessonSection(index, selectedButton) {
+  markOutline(selectedButton);
+  const article = $("lesson-article");
+  article.replaceChildren();
+  const section = index < 0 ? currentLesson.sections_detail[0] : currentLesson.sections_detail[index];
+  if (!section) return;
+
+  const title = document.createElement("h2");
+  title.textContent = index < 0 ? currentLesson.title : section.title;
+  article.append(title, noteSummary(index < 0
+    ? (currentLesson.one_liner || currentLesson.summary || section.points[0] || "")
+    : (section.points[0] || currentLesson.summary || "")), pointList(section));
+  const figure = lessonFigure(section);
+  if (figure) article.append(figure);
+}
+
+function renderMindmap(lesson) {
+  const root = $("mindmap-view");
+  root.replaceChildren();
+  const center = document.createElement("h2");
+  center.textContent = lesson.title;
+  root.append(center);
+  const branches = document.createElement("div");
+  branches.className = "mindmap-branches";
+  (lesson.chapters_detail || []).forEach((chapter) => {
+    const branch = document.createElement("section");
+    const title = document.createElement("h3");
+    title.textContent = chapter.title;
+    const list = document.createElement("ul");
+    chapter.sections.forEach((index) => {
+      const section = lesson.sections_detail[index];
+      if (!section) return;
+      const item = document.createElement("li");
+      item.textContent = section.title;
+      list.append(item);
+    });
+    branch.append(title, list);
+    branches.append(branch);
+  });
+  root.append(branches);
+}
+
+function setLessonMode(mode) {
+  const notes = mode === "notes";
+  const mindmap = mode === "mindmap";
+  const video = mode === "video";
+  $("notes-layout").hidden = !notes;
+  $("mindmap-view").hidden = !mindmap;
+  $("video-view").hidden = !video;
+  $("mode-notes").classList.toggle("selected", notes);
+  $("mode-notes").setAttribute("aria-selected", String(notes));
+  $("mode-mindmap").classList.toggle("selected", mindmap);
+  $("mode-mindmap").setAttribute("aria-selected", String(mindmap));
+  $("mode-video").classList.toggle("selected", video);
+  $("mode-video").setAttribute("aria-selected", String(video));
+}
+$("mode-notes").addEventListener("click", () => setLessonMode("notes"));
+$("mode-mindmap").addEventListener("click", () => setLessonMode("mindmap"));
+$("mode-video").addEventListener("click", () => setLessonMode("video"));
+
+function seekLessonVideo(seconds) {
+  const video = $("lesson-video");
+  setLessonMode("video");
+  const seek = () => {
+    video.currentTime = Math.max(0, Number(seconds) || 0);
+    video.play().catch(() => {});
+  };
+  if (video.readyState >= 1) seek();
+  else video.addEventListener("loadedmetadata", seek, { once: true });
+}
+
+async function openPictureInPicture() {
+  const video = $("lesson-video");
+  $("lesson-video-message").textContent = "";
+  try {
+    if (desktop?.open_video) {
+      const opened = await desktop.open_video(selectedLesson, video.currentTime || 0);
+      if (!opened) throw new Error("没有找到原视频");
+      return;
+    }
+    if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+      video.play().catch(() => {});
+      await video.requestPictureInPicture();
+      return;
+    }
+    window.open("/player.html?lesson=" + selectedLesson + "&t=" + (video.currentTime || 0),
+      "keke-video", "width=560,height=360");
+  } catch (error) {
+    $("lesson-video-message").textContent = "暂时无法打开小窗：" + error.message;
+  }
+}
+
+$("lesson-pip").addEventListener("click", openPictureInPicture);
 $("lesson-reveal").addEventListener("click", () => desktop?.reveal_lesson(selectedLesson));
-$("lesson-html").addEventListener("click", (event) => {
-  if (!desktop) return;           // browser: the link opens a new tab
-  event.preventDefault();
-  desktop.open_lesson(selectedLesson, "html");
+
+document.addEventListener("keydown", (event) => {
+  if (!event.metaKey) return;
+  if (event.key.toLowerCase() === "n") {
+    event.preventDefault();
+    show("new");
+  } else if (event.key === ",") {
+    event.preventDefault();
+    show("new");
+    $("advanced").open = true;
+  }
 });
 
-// ---- Start ----
 loadConfig();
 loadLessons();
 renderVideo();
@@ -307,33 +642,32 @@ refreshStatus().then(() => {
 });
 setInterval(refreshStatus, 1000);
 
-// ---- Native desktop window (app.py, pywebview) ----
 function enableDesktop() {
   if (desktop || !window.pywebview?.api) return;
   desktop = window.pywebview.api;
   document.body.classList.add("desktop");
   const pick = (button, field, fn, after) => $(button).addEventListener("click", async () => {
     const path = await desktop[fn]();
-    if (path) { $(field).value = path; after?.(); }
+    if (path) {
+      $(field).value = path;
+      after?.();
+    }
   });
   pick("pick-video", "video", "pick_video", renderVideo);
   pick("change-video", "video", "pick_video", renderVideo);
   pick("pick-out", "out", "pick_folder");
   pick("pick-cues", "cue-library", "pick_json");
-  $("result-link").addEventListener("click", (event) => {
-    event.preventDefault();
-    desktop.open_result();
-  });
-  $("reveal-link").addEventListener("click", (event) => {
-    event.preventDefault();
-    desktop.reveal_output();
-  });
   $("add-lesson").addEventListener("click", async () => {
     const added = await desktop.add_lesson();
-    if (added?.error) { $("lesson-path").textContent = added.error; return; }
-    if (added) { await loadLessons(); openLessonView(0); }
+    if (added?.error) {
+      $("form-message").textContent = added.error;
+      return;
+    }
+    if (added) {
+      await loadLessons();
+      await openLessonView(0);
+    }
   });
-  if (selectedLesson >= 0) openLessonView(selectedLesson);
 }
 window.addEventListener("pywebviewready", enableDesktop);
 enableDesktop();

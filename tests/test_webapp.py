@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import unittest
+import json
+import shutil
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from v2n.webapp import build_command, set_env_value
+from v2n.webapp import _fmt_time, _lesson_video, build_command, set_env_value, video_meta, video_preview
 
 
 class WebAppTests(unittest.TestCase):
@@ -33,6 +36,38 @@ class WebAppTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIn("DEEPSEEK_API_KEY=sk-new-value", text)
             self.assertIn("DEEPSEEK_MODEL=flash", text)
+
+    def test_formats_lesson_duration(self):
+        self.assertEqual(_fmt_time(45), "0:45")
+        self.assertEqual(_fmt_time(2718), "45:18")
+        self.assertEqual(_fmt_time(3671), "1:01:11")
+
+    def test_finds_original_lesson_video_from_usage(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / "lesson.mp4"
+            video.write_bytes(b"video")
+            out = root / "notes"
+            out.mkdir()
+            (out / "usage.json").write_text(json.dumps({"runs": [{
+                "metadata": {"video": str(video)},
+            }]}), encoding="utf-8")
+            self.assertEqual(_lesson_video(out), video.resolve())
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+    def test_video_preview_returns_real_jpeg_and_duration(self):
+        with TemporaryDirectory() as directory:
+            video = Path(directory) / "preview.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi",
+                "-i", "testsrc=size=320x180:rate=5:d=2",
+                "-pix_fmt", "yuv420p", str(video),
+            ], check=True)
+            meta = video_meta(video)
+            preview = video_preview(video)
+            self.assertAlmostEqual(meta["duration_seconds"], 2, places=1)
+            self.assertEqual(meta["duration"], "0:02")
+            self.assertTrue(preview.startswith(b"\xff\xd8"))
 
 
 class OriginCheckTests(unittest.TestCase):

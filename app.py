@@ -16,6 +16,7 @@ import webview
 from v2n.webapp import STATE, list_lessons, make_server, remember_lesson
 
 VIDEO_TYPES = ("视频文件 (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm)", "所有文件 (*.*)")
+APP_NAME = "课刻"
 
 
 class Api:
@@ -83,8 +84,23 @@ class Api:
         subprocess.run(["open", str(lessons[index]["out"])], check=False)
         return True
 
+    def open_video(self, index: int, seconds: float = 0) -> bool:
+        lessons = list_lessons()
+        if not 0 <= index < len(lessons) or not lessons[index].get("video_available"):
+            return False
+        start = max(0.0, float(seconds or 0))
+        webview.create_window(
+            f"{lessons[index]['title']} · {APP_NAME}",
+            f"{self.base_url}/player.html?lesson={index}&t={start:.2f}",
+            width=520,
+            height=340,
+            min_size=(360, 240),
+            on_top=True,
+        )
+        return True
+
     def set_title(self, title: str) -> None:
-        self.window.set_title(title or "课程笔记")
+        self.window.set_title(APP_NAME)
 
     def reveal_output(self) -> bool:
         out = STATE.out
@@ -115,7 +131,7 @@ def main() -> None:
     base = f"http://127.0.0.1:{port}"
 
     api = Api(base)
-    api.window = webview.create_window("课程笔记", base, js_api=api, width=1040, height=720,
+    api.window = webview.create_window(APP_NAME, base, js_api=api, width=1040, height=720,
                                        min_size=(820, 560), vibrancy=True, transparent=True)
 
     def after_start():

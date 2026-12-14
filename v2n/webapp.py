@@ -17,12 +17,13 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = ROOT / "web"
 HISTORY = ROOT / "user_data" / "history.json"
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 
 # ---- Lessons already turned into notes (the window's sidebar) ----
@@ -36,16 +37,146 @@ def _lesson_info(out: Path) -> dict | None:
         notes = json.loads(notes_json.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+    sections = notes.get("sections") or []
     fmts = [f for f in ("html", "md") if (out / f"notes.{f}").is_file()]
+    thumbnail = next((str(s.get("frame")) for s in sections
+                      if s.get("frame") and (out / str(s["frame"])).is_file()), None)
+    duration_seconds = max((float(s.get("end") or 0) for s in sections), default=0)
+    evidence = (notes.get("quality") or {}).get("evidence") or {}
+    video = _lesson_video(out)
     return {
         "out": str(out),
         "title": str(notes.get("title") or out.name.removesuffix("_notes")),
         "one_liner": str(notes.get("one_liner") or ""),
-        "sections": len(notes.get("sections") or []),
+        "sections": len(sections),
         "chapters": len(notes.get("chapters") or []),
+        "thumbnail": thumbnail,
+        "duration_seconds": duration_seconds,
+        "duration": _fmt_time(duration_seconds),
+        "visuals": sum(1 for s in sections if s.get("frame")),
+        "usage": _usage_summary(out),
+        "audit_ok": not evidence.get("no_evidence") and not evidence.get("weak_evidence"),
+        "video_available": video is not None,
+        "video_name": video.name if video else "",
+        "has_mindmap": any("思维导图" in p.read_text(encoding="utf-8", errors="ignore")
+                           for p in (out / "notes.md", out / "notes.html") if p.is_file()),
         "formats": fmts,
         "updated": datetime.fromtimestamp(notes_json.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
     }
+
+
+def _fmt_time(seconds: float) -> str:
+    value = max(0, int(round(seconds)))
+    hours, remainder = divmod(value, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _usage_summary(out: Path) -> dict:
+    try:
+        data = json.loads((out / "usage.json").read_text(encoding="utf-8"))
+        latest = (data.get("runs") or [])[-1]
+        totals = latest.get("totals") or {}
+        cost = totals.get("estimated_cost_cny") or {}
+        return {
+            "tokens": int(totals.get("total_tokens") or 0),
+            "cost_off_peak": float(cost.get("off_peak") or 0),
+            "cost_peak": float(cost.get("peak") or 0),
+        }
+    except (OSError, json.JSONDecodeError, IndexError, TypeError, ValueError):
+        return {"tokens": 0, "cost_off_peak": 0, "cost_peak": 0}
+
+
+def _lesson_video(out: Path) -> Path | None:
+    """Return the original video recorded by the latest successful run, if it still exists."""
+    candidates = [out / "usage.json"]
+    candidates.extend(sorted(out.glob("usage_run*.json"),
+                             key=lambda path: path.stat().st_mtime, reverse=True))
+    for path in candidates:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            runs = data.get("runs") or []
+            raw = ((runs[-1].get("metadata") or {}).get("video") if runs else "")
+            video = Path(str(raw)).expanduser().resolve()
+            if video.is_file() and video.suffix.lower() in VIDEO_SUFFIXES:
+                return video
+        except (OSError, json.JSONDecodeError, IndexError, TypeError, ValueError):
+            continue
+    return None
+
+
+def lesson_detail(index: int) -> dict:
+    paths = _history_paths()
+    if not 0 <= index < len(paths):
+        raise ValueError("课程不存在")
+    out = Path(paths[index]).expanduser().resolve()
+    info = _lesson_info(out)
+    if info is None:
+        raise ValueError("课程笔记不存在")
+    notes = json.loads((out / "notes.json").read_text(encoding="utf-8"))
+    sections = []
+    for section in notes.get("sections") or []:
+        figure = section.get("figure") or {}
+        points = [
+            str(item.get("text") if isinstance(item, dict) else item)
+            for item in section.get("points") or []
+        ]
+        sections.append({
+            "title": str(section.get("title") or "未命名小节"),
+            "start": float(section.get("start") or 0),
+            "end": float(section.get("end") or 0),
+            "points": points,
+            "frame": section.get("frame"),
+            "figure": {
+                "time": float(figure.get("time") or section.get("start") or 0),
+                "caption": str(figure.get("caption") or ""),
+            },
+        })
+    chapters = notes.get("chapters") or [{"title": "课程内容", "sections": list(range(len(sections)))}]
+    safe_chapters = []
+    for chapter in chapters:
+        indexes = [int(i) for i in chapter.get("sections") or []
+                   if str(i).lstrip("-").isdigit()]
+        safe_chapters.append({
+            "title": str(chapter.get("title") or "课程内容"),
+            "sections": indexes,
+        })
+    return {
+        **info,
+        "summary": str(notes.get("summary") or ""),
+        "one_liner": str(notes.get("one_liner") or ""),
+        "chapters_detail": safe_chapters,
+        "sections_detail": sections,
+    }
+
+
+def _validated_video(raw: str) -> Path:
+    video = Path(raw).expanduser().resolve()
+    if not video.is_file() or video.suffix.lower() not in VIDEO_SUFFIXES:
+        raise ValueError("找不到可读取的视频文件")
+    return video
+
+
+def video_meta(video: Path) -> dict:
+    result = subprocess.run([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "json", str(video),
+    ], check=True, capture_output=True, text=True, timeout=15)
+    seconds = float(json.loads(result.stdout)["format"]["duration"])
+    return {"duration_seconds": seconds, "duration": _fmt_time(seconds)}
+
+
+def video_preview(video: Path) -> bytes:
+    seconds = video_meta(video)["duration_seconds"]
+    seek = min(max(seconds * 0.12, 1.0), 12.0)
+    result = subprocess.run([
+        "ffmpeg", "-v", "error", "-ss", f"{seek:.2f}", "-i", str(video),
+        "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2",
+        "-q:v", "3", "-f", "image2pipe", "-vcodec", "mjpeg", "-",
+    ], check=True, capture_output=True, timeout=20)
+    if not result.stdout:
+        raise ValueError("无法读取视频画面")
+    return result.stdout
 
 
 def _history_paths() -> list[str]:
@@ -322,7 +453,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._origin_ok(post=False):
             self.send_error(HTTPStatus.FORBIDDEN)
             return
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/api/config":
             self._json({
                 "api_key_configured": api_key_configured(),
@@ -333,6 +465,40 @@ class Handler(BaseHTTPRequestHandler):
             self._json(STATE.snapshot())
         elif path == "/api/lessons":
             self._json({"lessons": list_lessons()})
+        elif path.startswith("/api/lesson/"):
+            lesson_path = path.removeprefix("/api/lesson/")
+            index, separator, resource = lesson_path.partition("/")
+            if not index.isdigit():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            if separator and resource == "video":
+                paths = _history_paths()
+                if int(index) >= len(paths):
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                video = _lesson_video(Path(paths[int(index)]))
+                if video is None:
+                    self._json({"error": "没有找到这节课的原视频"}, HTTPStatus.NOT_FOUND)
+                    return
+                self._serve_video(video)
+            elif not separator:
+                try:
+                    self._json({"lesson": lesson_detail(int(index))})
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+            else:
+                self.send_error(HTTPStatus.NOT_FOUND)
+        elif path in {"/api/video-meta", "/api/video-preview"}:
+            try:
+                raw = (parse_qs(parsed.query).get("path") or [""])[0]
+                video = _validated_video(raw)
+                if path == "/api/video-meta":
+                    self._json(video_meta(video))
+                else:
+                    self._send_bytes(video_preview(video), "image/jpeg",
+                                     cache="private, max-age=300")
+            except (ValueError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+                self._json({"error": f"视频预览失败：{exc}"}, HTTPStatus.BAD_REQUEST)
         elif path.startswith("/output/"):
             self._serve_output(unquote(path[len("/output/"):]))
         elif path.startswith("/lesson/"):
@@ -408,10 +574,57 @@ class Handler(BaseHTTPRequestHandler):
     def _send_file(self, path: Path) -> None:
         content = path.read_bytes()
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self._send_bytes(content, f"{mime}; charset=utf-8" if mime.startswith("text/") else mime)
+
+    def _serve_video(self, path: Path) -> None:
+        """Stream a local lesson video with byte ranges so seeking works in WKWebView."""
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        status = HTTPStatus.OK
+        range_header = self.headers.get("Range", "")
+        if range_header:
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", range_header.strip())
+            if not match:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else size - 1
+            if start >= size or start > end:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            end = min(end, size - 1)
+            status = HTTPStatus.PARTIAL_CONTENT
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or "video/mp4")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, max-age=300")
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with path.open("rb") as stream:
+            stream.seek(start)
+            remaining = length
+            try:
+                while remaining:
+                    chunk = stream.read(min(256 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def _send_bytes(self, content: bytes, mime: str, cache: str = "no-store") -> None:
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{mime}; charset=utf-8" if mime.startswith("text/") else mime)
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(content)
 
