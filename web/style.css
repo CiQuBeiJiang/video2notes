@@ -784,17 +784,42 @@ body:not(.desktop) .path-field {
   padding: 12px 15px;
   grid-template-columns: auto 1fr;
   gap: 10px;
-  border-left: 3px solid var(--priority);
-  background: var(--priority-wash);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-wash);
 }
-.note-summary strong { color: var(--priority); white-space: nowrap; }
+.note-summary strong { color: var(--accent-strong); white-space: nowrap; }
 .note-summary p { color: var(--text-2); }
+.note-summary ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-2); }
+.note-summary ul li + li { margin-top: 4px; }
 .lesson-article ul { padding-left: 22px; }
 .lesson-article ul li { padding-left: 5px; }
 .lesson-article ul li + li { margin-top: 9px; }
 .lesson-article ul li::marker { color: var(--accent); }
-.lesson-article li.key-point { color: var(--priority); font-weight: 600; }
-.lesson-article li.key-point::marker { color: var(--priority); }
+.section-range { margin: -6px 0 12px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.item-block { margin-top: 16px; }
+.item-block h4 { margin: 0 0 6px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-2); }
+.item-block.mistakes h4::before { content: "⚠︎ "; color: #c77c02; }
+.item-block.homework { padding: 12px 15px; border-radius: 8px; background: var(--accent-wash); }
+.item-block.homework h4 { color: var(--accent-strong); }
+.lesson-article .ts {
+  margin-left: 8px; padding: 0 6px; border: 0; border-radius: 4px;
+  background: var(--accent-wash); color: var(--accent-strong);
+  font: 600 11px/18px -apple-system, sans-serif; font-variant-numeric: tabular-nums; vertical-align: 2px;
+}
+.lesson-article .ts:disabled { background: transparent; color: var(--text-3); }
+.lesson-article li .flag {
+  margin: 4px 0 0; padding: 4px 8px; border-radius: 6px;
+  background: rgba(199, 124, 2, .1); color: #a15c00; font-size: 12px; line-height: 17px;
+}
+@media (prefers-color-scheme: dark) { .lesson-article li .flag { color: #ffb340; background: rgba(255, 179, 64, .12); } }
+.lesson-article li .flag::before { content: "🔍 "; }
+.demo { margin-top: 8px; }
+.demo p { margin: 0 0 4px; font-size: 13px; color: var(--text-2); }
+.demo audio { width: 100%; height: 32px; }
+.quiz details { padding: 8px 0; border-bottom: .5px solid var(--line); }
+.quiz summary { cursor: pointer; font-weight: 500; }
+.quiz details p { margin: 6px 0 0 18px; color: var(--text-2); }
 .stream-chapter { margin-top: 42px; }
 .stream-chapter.first { margin-top: 34px; }
 .stream-chapter > h2 {

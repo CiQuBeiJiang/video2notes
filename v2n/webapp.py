@@ -73,18 +73,24 @@ def _fmt_time(seconds: float) -> str:
 
 
 def _usage_summary(out: Path) -> dict:
-    try:
-        data = json.loads((out / "usage.json").read_text(encoding="utf-8"))
-        latest = (data.get("runs") or [])[-1]
-        totals = latest.get("totals") or {}
-        cost = totals.get("estimated_cost_cny") or {}
-        return {
-            "tokens": int(totals.get("total_tokens") or 0),
-            "cost_off_peak": float(cost.get("off_peak") or 0),
-            "cost_peak": float(cost.get("peak") or 0),
-        }
-    except (OSError, json.JSONDecodeError, IndexError, TypeError, ValueError):
-        return {"tokens": 0, "cost_off_peak": 0, "cost_peak": 0}
+    """Totals over every recorded run of this lesson (usage.json plus kept usage_run*.json)."""
+    total = {"tokens": 0, "cost_off_peak": 0.0, "cost_peak": 0.0, "runs": 0}
+    for path in [out / "usage.json", *sorted(out.glob("usage_run*.json"))]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for run in data.get("runs") or []:
+            try:
+                totals = run.get("totals") or {}
+                cost = totals.get("estimated_cost_cny") or {}
+                total["tokens"] += int(totals.get("total_tokens") or 0)
+                total["cost_off_peak"] += float(cost.get("off_peak") or 0)
+                total["cost_peak"] += float(cost.get("peak") or 0)
+                total["runs"] += 1
+            except (AttributeError, TypeError, ValueError):
+                continue
+    return total
 
 
 def _lesson_video(out: Path) -> Path | None:
@@ -114,18 +120,28 @@ def lesson_detail(index: int) -> dict:
     if info is None:
         raise ValueError("课程笔记不存在")
     notes = json.loads((out / "notes.json").read_text(encoding="utf-8"))
+    from .render import _flag_text
+
+    def item(it) -> dict:
+        if not isinstance(it, dict):
+            return {"text": str(it), "at": None, "flags": []}
+        return {"text": str(it.get("text") or ""),
+                "at": float(it["at"]) if it.get("at") is not None else None,
+                "flags": [_flag_text(f) for f in it.get("flags") or [] if isinstance(f, dict)]}
+
     sections = []
     for section in notes.get("sections") or []:
         figure = section.get("figure") or {}
-        points = [
-            str(item.get("text") if isinstance(item, dict) else item)
-            for item in section.get("points") or []
-        ]
         sections.append({
             "title": str(section.get("title") or "未命名小节"),
             "start": float(section.get("start") or 0),
             "end": float(section.get("end") or 0),
-            "points": points,
+            "points": [item(x) for x in section.get("points") or []],
+            "mistakes": [item(x) for x in section.get("mistakes") or []],
+            "exercises": [item(x) for x in section.get("exercises") or []],
+            "demos": [{"start": float(d.get("start") or 0), "desc": str(d.get("desc") or ""),
+                       "audio": d.get("file") or d.get("audio")}
+                      for d in section.get("demos") or [] if isinstance(d, dict)],
             "frame": section.get("frame"),
             "figure": {
                 "time": float(figure.get("time") or section.get("start") or 0),
@@ -144,6 +160,12 @@ def lesson_detail(index: int) -> dict:
     return {
         **info,
         "summary": str(notes.get("summary") or ""),
+        "summary_points": [str(x) for x in notes.get("summary_points") or []],
+        "homework": [item(x) for x in notes.get("homework") or []],
+        "practice": [item(x) for x in notes.get("practice") or []],
+        "quiz": [{"q": str(q.get("q") or ""), "a": str(q.get("a") or ""),
+                  "flags": [_flag_text(f) for f in q.get("flags") or [] if isinstance(f, dict)]}
+                 for q in notes.get("quiz") or [] if isinstance(q, dict)],
         "one_liner": str(notes.get("one_liner") or ""),
         "chapters_detail": safe_chapters,
         "sections_detail": sections,

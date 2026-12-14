@@ -54,6 +54,17 @@ class WebAppTests(unittest.TestCase):
             }]}), encoding="utf-8")
             self.assertEqual(_lesson_video(out), video.resolve())
 
+    def test_usage_summary_adds_up_every_run(self):
+        from v2n.webapp import _usage_summary
+        with TemporaryDirectory() as directory:
+            out = Path(directory)
+            run = {"totals": {"total_tokens": 10, "estimated_cost_cny": {"off_peak": 1.0, "peak": 2.0}}}
+            (out / "usage.json").write_text(json.dumps({"runs": [run, run]}), encoding="utf-8")
+            (out / "usage_run1.json").write_text(json.dumps({"runs": [run]}), encoding="utf-8")
+            total = _usage_summary(out)
+            self.assertEqual((total["tokens"], total["runs"]), (30, 3))
+            self.assertAlmostEqual(total["cost_off_peak"], 3.0)
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
     def test_video_preview_returns_real_jpeg_and_duration(self):
         with TemporaryDirectory() as directory:

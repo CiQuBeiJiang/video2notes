@@ -1,6 +1,5 @@
 const $ = (id) => document.getElementById(id);
 const APP_NAME = "课刻";
-const PRIORITY_WORDS = /(必须|务必|不要|避免|记住|重点|关键|核心|注意|结论|作业|警惕|不能|切勿)/;
 
 const statusLabels = {
   idle: "空闲", running: "运行中", stopping: "正在停止",
@@ -213,11 +212,13 @@ $("stop-button").addEventListener("click", async () => {
 $("background-button").addEventListener("click", () => show("new"));
 
 // ---- Four-stage progress ----
+// Pipeline steps (v2n.py): 1 transcribe · 2 proofread · 3 scenes · 4 extract · 5 vision ·
+// 6 organize · 7 review · 8 evidence · 9 render.
 function phaseIndex(step) {
-  if (step <= 1) return 0;
-  if (step <= 3) return 1;
-  if (step <= 5) return 2;
-  return 3;
+  if (step <= 1) return 0;   // 转写
+  if (step <= 3) return 1;   // 校对与切分
+  if (step <= 5) return 2;   // 提炼与选图
+  return 3;                  // 整理与审核
 }
 
 function renderPhases(state) {
@@ -400,7 +401,7 @@ function renderLesson(lesson) {
   const usage = lesson.usage || {};
   $("lesson-usage").textContent = [
     usage.tokens ? number(usage.tokens) + " tokens" : "",
-    usage.cost_off_peak ? "¥" + usage.cost_off_peak.toFixed(2) : "",
+    usage.cost_off_peak ? "累计约 ¥" + usage.cost_off_peak.toFixed(2) + (usage.runs > 1 ? "（" + usage.runs + " 次运行）" : "") : "",
     lesson.visuals ? lesson.visuals + " 张关键画面" : "",
   ].filter(Boolean).join(" · ");
 
@@ -426,6 +427,19 @@ function renderLesson(lesson) {
       outline.append(button);
     });
   });
+  if ((lesson.homework || []).length || (lesson.practice || []).length || (lesson.quiz || []).length) {
+    const heading = document.createElement("h2");
+    heading.textContent = "复习";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "课后复习";
+    button.addEventListener("click", () => {
+      markOutline(button);
+      if (readingMode === "stream") $("lesson-review")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      else selectLessonSection(-1, button);
+    });
+    outline.append(heading, button);
+  }
   renderMindmap(lesson);
   renderNotes(lesson);
   setLessonMode("notes");
@@ -448,27 +462,141 @@ function activateOutline(index, selectedButton) {
   }
 }
 
-function noteSummary(text) {
+function noteSummary(text, points = []) {
   const summary = document.createElement("div");
   summary.className = "note-summary";
   const label = document.createElement("strong");
-  label.textContent = "重点";
-  const copy = document.createElement("p");
-  copy.textContent = text || "";
-  summary.append(label, copy);
+  label.textContent = points.length ? "本课摘要" : "一句话";
+  const body = document.createElement("div");
+  if (text) {
+    const copy = document.createElement("p");
+    copy.textContent = text;
+    body.append(copy);
+  }
+  if (points.length) {
+    const list = document.createElement("ul");
+    points.forEach((p) => {
+      const li = document.createElement("li");
+      li.textContent = p;
+      list.append(li);
+    });
+    body.append(list);
+  }
+  summary.append(label, body);
   return summary;
 }
 
-function pointList(section) {
-  const points = document.createElement("ul");
-  (section.points || []).forEach((point) => {
-    const item = document.createElement("li");
-    item.textContent = point;
-    if (PRIORITY_WORDS.test(point)) item.classList.add("key-point");
-    points.append(item);
+// One note item: its text, a timestamp that jumps the video, and any review/evidence warnings.
+function noteItem(it) {
+  const li = document.createElement("li");
+  const text = document.createElement("span");
+  text.textContent = it.text;
+  li.append(text);
+  if (it.at != null) {
+    const t = document.createElement("button");
+    t.type = "button";
+    t.className = "ts";
+    t.textContent = formatTime(it.at);
+    t.title = "在视频中跳到这里，听老师原话";
+    t.disabled = !currentLesson.video_available;
+    t.addEventListener("click", () => seekLessonVideo(it.at));
+    li.append(t);
+  }
+  (it.flags || []).forEach((f) => {
+    const flag = document.createElement("p");
+    flag.className = "flag";
+    flag.textContent = f;
+    li.append(flag);
   });
-  return points;
+  if ((it.flags || []).length) li.classList.add("flagged");
+  return li;
 }
+
+function itemBlock(title, items, kind) {
+  if (!items || !items.length) return null;
+  const block = document.createElement("div");
+  block.className = "item-block " + kind;
+  if (title) {
+    const h = document.createElement("h4");
+    h.textContent = title;
+    block.append(h);
+  }
+  const list = document.createElement("ul");
+  items.forEach((it) => list.append(noteItem(it)));
+  block.append(list);
+  return block;
+}
+
+function demoBlock(section) {
+  const demos = (section.demos || []).filter((d) => d.audio);
+  if (!demos.length) return null;
+  const block = document.createElement("div");
+  block.className = "item-block demos";
+  const h = document.createElement("h4");
+  h.textContent = "老师示范";
+  block.append(h);
+  demos.forEach((d) => {
+    const row = document.createElement("div");
+    row.className = "demo";
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = assetUrl(selectedLesson, d.audio);
+    const desc = document.createElement("p");
+    desc.textContent = formatTime(d.start) + "  " + d.desc;
+    row.append(desc, audio);
+    block.append(row);
+  });
+  return block;
+}
+
+function sectionBody(section) {
+  return [
+    itemBlock("", section.points, "points"),
+    itemBlock("容易出错", section.mistakes, "mistakes"),
+    itemBlock("练习", section.exercises, "exercises"),
+    demoBlock(section),
+  ].filter(Boolean);
+}
+
+function reviewBlock(lesson) {
+  const parts = [
+    itemBlock("老师布置的作业", lesson.homework, "homework"),
+    itemBlock("课堂练习（可回家重复）", lesson.practice, "exercises"),
+  ].filter(Boolean);
+  if ((lesson.quiz || []).length) {
+    const block = document.createElement("div");
+    block.className = "item-block quiz";
+    const h = document.createElement("h4");
+    h.textContent = "自测";
+    block.append(h);
+    lesson.quiz.forEach((q) => {
+      const d = document.createElement("details");
+      const sum = document.createElement("summary");
+      sum.textContent = q.q;
+      const a = document.createElement("p");
+      a.textContent = q.a;
+      d.append(sum, a);
+      (q.flags || []).forEach((f) => {
+        const flag = document.createElement("p");
+        flag.className = "flag";
+        flag.textContent = f;
+        d.append(flag);
+      });
+      block.append(d);
+    });
+    parts.push(block);
+  }
+  if (!parts.length) return null;
+  const group = document.createElement("section");
+  group.className = "stream-chapter review";
+  group.id = "lesson-review";
+  const title = document.createElement("h2");
+  title.textContent = "课后复习";
+  group.append(title, ...parts);
+  return group;
+}
+
 
 function lessonFigure(section) {
   if (!section.frame) return null;
@@ -500,7 +628,7 @@ function renderNotes(lesson) {
   article.replaceChildren();
   const title = document.createElement("h2");
   title.textContent = lesson.title;
-  article.append(title, noteSummary(lesson.one_liner || lesson.summary));
+  article.append(title, noteSummary(lesson.one_liner, lesson.summary_points || []));
   (lesson.chapters_detail || []).forEach((chapter, chapterIndex) => {
     const group = document.createElement("section");
     group.className = "stream-chapter";
@@ -515,7 +643,10 @@ function renderNotes(lesson) {
       block.id = "lesson-section-" + sectionIndex;
       const sectionTitle = document.createElement("h3");
       sectionTitle.textContent = section.title;
-      block.append(sectionTitle, pointList(section));
+      const range = document.createElement("p");
+      range.className = "section-range";
+      range.textContent = formatTime(section.start) + " – " + formatTime(section.end);
+      block.append(sectionTitle, range, ...sectionBody(section));
       const figure = lessonFigure(section);
       if (figure) block.append(figure);
       group.append(block);
@@ -523,6 +654,8 @@ function renderNotes(lesson) {
     if (chapterIndex === 0) group.classList.add("first");
     article.append(group);
   });
+  const review = reviewBlock(lesson);
+  if (review) article.append(review);
   markOutline($("lesson-outline").querySelector("button"));
   article.scrollTop = 0;
 }
@@ -536,9 +669,13 @@ function selectLessonSection(index, selectedButton) {
 
   const title = document.createElement("h2");
   title.textContent = index < 0 ? currentLesson.title : section.title;
-  article.append(title, noteSummary(index < 0
-    ? (currentLesson.one_liner || currentLesson.summary || section.points[0] || "")
-    : (section.points[0] || currentLesson.summary || "")), pointList(section));
+  if (index < 0) {
+    article.append(title, noteSummary(currentLesson.one_liner, currentLesson.summary_points || []));
+    const review = reviewBlock(currentLesson);
+    if (review) article.append(review);
+    return;
+  }
+  article.append(title, ...sectionBody(section));
   const figure = lessonFigure(section);
   if (figure) article.append(figure);
 }
