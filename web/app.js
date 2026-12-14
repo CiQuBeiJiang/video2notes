@@ -443,9 +443,24 @@ function phaseIndex(step) {
   return 3;                  // 整理与审核
 }
 
+// Phase labels: a lesson video (9 steps) and a web article (4 steps) go through different stages.
+const PHASES = {
+  video: [["转写", "听懂老师的话"], ["校对与切分", "改错字、找镜头切换"],
+          ["提炼与选图", "要点和关键画面"], ["整理与审核", "分章、核对原话"]],
+  article: [["读取网页", "打开公开网址"], ["提取正文", "去掉导航和广告"],
+            ["整理笔记", "分节、提炼重点"], ["生成文件", "写入笔记"]],
+};
+
 function renderPhases(state) {
-  const active = state.status === "completed" ? 4 : phaseIndex(state.step || 1);
+  const article = state.steps === 4;
+  const step = state.step ?? 1;
+  const active = state.status === "completed" ? 4 : article ? Math.max(0, step - 1) : phaseIndex(Math.max(step, 1));
+  const labels = PHASES[article ? "article" : "video"];
   [...$("phases").children].forEach((item, index) => {
+    item.querySelector("strong").textContent = labels[index][0];
+    // Before step 1 of a URL job (reading the page, downloading the video) say so under phase 1.
+    item.querySelector("small").textContent = index === 0 && step === 0 && state.stage
+      ? state.stage : labels[index][1];
     const done = state.status === "completed" || index < active;
     const current = state.status !== "completed" && index === active;
     item.classList.toggle("done", done);
@@ -576,7 +591,7 @@ async function loadLessons() {
 
 function lessonMeta(lesson) {
   const parts = [];
-  if (lesson.source_type === "article") parts.push("网页文章");
+  if (lesson.source_type === "article") parts.push("网页文章 · 未核对原文");
   else if (lesson.source_type === "video_url") parts.push("在线视频");
   if (lesson.duration) parts.push(lesson.duration);
   if (lesson.sections) parts.push(lesson.sections + " 节");
@@ -927,7 +942,9 @@ function renderNotes(lesson) {
   startNotes(lesson);
   const title = document.createElement("h2");
   title.textContent = lesson.title;
-  article.append(title, noteSummary(lesson.one_liner, lesson.summary_points || []));
+  article.append(title);
+  if (lesson.source_type === "article") article.append(uncheckedNote());
+  article.append(noteSummary(lesson.one_liner, lesson.summary_points || []));
   let number = 0;
   (lesson.chapters_detail || []).forEach((chapter, chapterIndex) => {
     const group = document.createElement("section");
@@ -961,6 +978,22 @@ function renderNotes(lesson) {
   requestAnimationFrame(updateReadingProgress);
 }
 
+// Article notes come straight from the page text: no quotes, evidence check or review.
+function uncheckedNote() {
+  const note = document.createElement("p");
+  note.className = "unchecked-note";
+  note.textContent = "未核对：这份笔记由网页正文直接整理，没有逐条对照原文核对，重要内容请回原网页确认。";
+  if (currentLesson?.source_url) {
+    const link = document.createElement("a");
+    link.href = currentLesson.source_url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "打开原网页";
+    note.append(" ", link);
+  }
+  return note;
+}
+
 function sectionHeading(section, number) {
   const head = document.createElement("header");
   head.className = "section-head";
@@ -992,7 +1025,9 @@ function selectLessonSection(index, selectedButton) {
   const title = document.createElement("h2");
   title.textContent = index < 0 ? currentLesson.title : section.title;
   if (index < 0) {
-    article.append(title, noteSummary(currentLesson.one_liner, currentLesson.summary_points || []));
+    article.append(title);
+    if (currentLesson.source_type === "article") article.append(uncheckedNote());
+    article.append(noteSummary(currentLesson.one_liner, currentLesson.summary_points || []));
     const review = reviewBlock(currentLesson);
     if (review) article.append(review);
     const log = reviewLog();

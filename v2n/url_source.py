@@ -15,6 +15,7 @@ from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
@@ -122,7 +123,14 @@ def _fetch_html(url: str) -> tuple[str, str, str]:
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
         "Accept": "text/html,application/xhtml+xml",
     })
-    with urlopen(request, timeout=20) as response:  # noqa: S310 - URL is validated above
+    try:
+        response = urlopen(request, timeout=20)  # noqa: S310 - URL is validated above
+    except HTTPError as exc:
+        hint = "网站拒绝了自动读取" if exc.code in {401, 403, 429} else "网页打不开"
+        raise ValueError(f"{hint}（HTTP {exc.code}）；可以把视频或文章保存到本地再导入") from exc
+    except URLError as exc:
+        raise ValueError(f"连不上这个网址：{exc.reason}") from exc
+    with response:
         final_url = validate_public_url(response.geturl())
         content_type = response.headers.get_content_type()
         if content_type not in {"text/html", "application/xhtml+xml"}:
@@ -143,13 +151,21 @@ def _fetch_html(url: str) -> tuple[str, str, str]:
     return final_url, title or urlparse(final_url).hostname or "网页文章", text
 
 
+class _Quiet:
+    def debug(self, msg): pass
+    def info(self, msg): pass
+    def warning(self, msg): pass
+    def error(self, msg): pass
+
+
 def _video_info(url: str) -> dict | None:
     try:
         from yt_dlp import YoutubeDL
         from yt_dlp.utils import DownloadError
     except ImportError:
         return None
-    options = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+    options = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True,
+               "logger": _Quiet()}  # "not a video" is the normal answer for an article page
     try:
         with YoutubeDL(options) as loader:
             data = loader.extract_info(url, download=False)
@@ -268,6 +284,11 @@ ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读�
 """
 
 
+def _article_prompt(title: str, url: str, text: str) -> str:
+    # str.format would trip over the JSON braces in the template, so fill the slots by name.
+    return (ARTICLE_TASK.replace("{title}", title).replace("{url}", url).replace("{text}", text))
+
+
 def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, force: bool) -> dict:
     usage = UsageTracker(out / "usage.json", {"source_url": url, "source_type": "article", "output": str(out)})
     try:
@@ -289,7 +310,7 @@ def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, 
             data = llm.call_json(
                 cl, model,
                 [{"role": "system", "content": "你擅长忠实整理网页资料，只输出 JSON。"},
-                 {"role": "user", "content": ARTICLE_TASK.format(title=title, url=url, text=clipped)}],
+                 {"role": "user", "content": _article_prompt(title, url, clipped)}],
                 cache_dir=out / "cache" / "llm", force=force, usage=usage,
                 stage="article_summary", max_tokens=12000,
             )
@@ -368,6 +389,7 @@ def _write_article_html(notes: dict, out: Path) -> None:
 
 
 def _forward_video(url: str, info: dict, out: Path, args) -> int:
+    print("◆ 下载课程视频", flush=True)
     video = _download_video(url, info["title"])
     command = [sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", args.format,
                "--model", args.model, "--lang", args.lang, "--backend", args.backend]
@@ -405,24 +427,36 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--cue-library")
     args = parser.parse_args(argv)
+    try:
+        return _run(args)
+    except ValueError as exc:  # a readable reason in the app's log instead of a traceback
+        print(f"❌ {exc}", flush=True)
+        return 1
+
+
+def _run(args) -> int:
     load_dotenv(ROOT / ".env")
     url = validate_public_url(args.url)
     out = args.out.expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
-    print("▶ 1/10 读取网址来源", flush=True)
+    # "◆" lines are a prelude before the numbered steps: a video URL then hands over to
+    # v2n.py, whose own "▶ n/9" steps drive the progress bar; an article has 4 steps of its own.
+    print("◆ 读取网址来源", flush=True)
     info = inspect_source(url)
     print(f"来源：{info['title']}（{info['kind']}）", flush=True)
     if info["kind"] == "video":
         return _forward_video(url, info, out, args)
+    print("▶ 1/4 读取网页", flush=True)
     final_url, title, text = _fetch_html(url)
-    print("▶ 2/10 提取网页正文", flush=True)
+    print(f"▶ 2/4 提取正文（{len(text)} 字）", flush=True)
+    print("▶ 3/4 整理笔记", flush=True)
     notes = _article_notes(final_url, title, text, out, no_llm=args.no_llm, force=args.force)
+    print("▶ 4/4 生成笔记文件", flush=True)
     if args.format == "html":
         _write_article_html(notes, out / "notes.html")
     else:
         _write_article_markdown(notes, out / "notes.md")
     (out / "source.json").write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
-    print("▶ 10/10 生成网页笔记", flush=True)
     print(f"✅ 完成\n   {out / ('notes.' + args.format)}", flush=True)
     return 0
 

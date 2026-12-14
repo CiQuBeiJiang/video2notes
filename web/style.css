@@ -1382,3 +1382,15 @@ body:not(.desktop) .path-field {
 .show-sidebar { top: 24px; left: 14px; }
 body.sidebar-hidden .lesson-header > :first-child,
 body.sidebar-hidden .page-heading { padding-left: 36px; transition: padding .2s ease; }
+
+.unchecked-note {
+  margin: 14px 0 0;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: rgba(238, 169, 31, .10);
+  color: #8a5a06;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.unchecked-note a { color: var(--accent-strong); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .unchecked-note { color: #ffc35a; } }

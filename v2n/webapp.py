@@ -488,7 +488,8 @@ class JobState:
                 raise ValueError("已有任务正在运行")
             self.status = "running"
             self.progress = 1.0
-            self.steps, self.step_index = 9, 1
+            # A URL job starts with a "◆" prelude (reading the page, downloading) at step 0.
+            self.steps, self.step_index = 9, (0 if payload.get("source_url") else 1)
             self.stage = "正在读取网址" if payload.get("source_url") else "正在启动"
             self.logs.clear()
             self.out = out
@@ -544,6 +545,11 @@ class JobState:
     def _append_log(self, text: str) -> None:
         with self.lock:
             self.logs.append(text)
+            prelude = re.match(r"\s*◆\s*(.+)", text)
+            if prelude:
+                self.step_index = 0
+                self.stage = prelude.group(1).strip()
+                return
             step = re.search(r"▶\s*(\d+)/(\d+)\s*(.+)", text)
             if step:
                 index, total = int(step.group(1)), int(step.group(2))
@@ -554,10 +560,13 @@ class JobState:
             share = 100 / getattr(self, "steps", 9)
             base = (getattr(self, "step_index", 1) - 1) * share
             percent = re.search(r"(\d{1,3})%", text)
-            if percent and getattr(self, "step_index", 1) == 1:  # Whisper progress bar
+            if percent and getattr(self, "step_index", 1) == 0:  # download before step 1
+                self.progress = max(self.progress, min(int(percent.group(1)), 100) / 100 * 8)
+                self.stage = text.strip(" ·")
+            elif percent and getattr(self, "step_index", 1) == 1:  # Whisper progress bar
                 self.progress = max(self.progress, min(int(percent.group(1)), 100) / 100 * share)
             sub = re.search(r"[（(](\d+)/(\d+)[）)]", text)
-            if sub and not step:  # chunk / section counters inside the current step
+            if sub and not step and getattr(self, "step_index", 1) >= 1:  # counters inside a step
                 current, total = map(int, sub.groups())
                 self.progress = max(self.progress, base + current / max(total, 1) * share)
 

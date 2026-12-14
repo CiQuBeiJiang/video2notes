@@ -78,6 +78,20 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(llm.pick_review_model(None, "deepseek-flash"), "deepseek-flash")
             self.assertEqual(llm.pick_review_model(None, "deepseek-flash", strict=True), "deepseek-v4-pro")
 
+    def test_url_prelude_does_not_count_as_a_pipeline_step(self):
+        from v2n.webapp import JobState
+        job = JobState()
+        job.steps, job.step_index, job.progress, job.stage = 9, 0, 1.0, ""
+        job._append_log("◆ 下载课程视频")
+        self.assertEqual((job.step_index, job.stage), (0, "下载课程视频"))
+        job._append_log("  · 下载课程视频 50%")
+        self.assertEqual(job.step_index, 0)
+        self.assertAlmostEqual(job.progress, 4.0)
+        job._append_log("▶ 1/9 提取音频并转写")
+        self.assertEqual((job.step_index, job.steps), (1, 9))
+        job._append_log("▶ 2/4 提取正文（1200 字）")
+        self.assertEqual((job.step_index, job.steps), (2, 4))
+
     def test_usage_summary_adds_up_every_run(self):
         from v2n.webapp import _usage_summary
         with TemporaryDirectory() as directory:
