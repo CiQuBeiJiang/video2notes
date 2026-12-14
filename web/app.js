@@ -518,6 +518,7 @@ function renderLesson(lesson) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = section.title;
+      button.dataset.target = "lesson-section-" + sectionIndex;
       button.addEventListener("click", () => activateOutline(sectionIndex, button));
       outline.append(button);
     });
@@ -528,6 +529,7 @@ function renderLesson(lesson) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "课后复习";
+    button.dataset.target = "lesson-review";
     button.addEventListener("click", () => {
       markOutline(button);
       if (readingMode === "stream") $("lesson-review")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1007,3 +1009,34 @@ enableDesktop();
   review.addEventListener("change", sync);
   sync();
 })();
+
+// ---- Outline follows the reading position (continuous reading mode) ----
+let spyLock = 0;  // after a click, let the smooth scroll finish before following again
+function followOutline() {
+  if (readingMode !== "stream" || Date.now() < spyLock) return;
+  const article = $("lesson-article");
+  const buttons = [...document.querySelectorAll("#lesson-outline button[data-target]")];
+  const line = article.getBoundingClientRect().top + article.clientHeight * 0.25;
+  let current = document.querySelector("#lesson-outline button");  // 课程概览
+  for (const button of buttons) {
+    const target = document.getElementById(button.dataset.target);
+    if (target && target.getBoundingClientRect().top <= line) current = button;
+  }
+  if (article.scrollTop + article.clientHeight >= article.scrollHeight - 4 && buttons.length) {
+    current = buttons[buttons.length - 1];
+  }
+  if (current && !current.classList.contains("selected")) {
+    markOutline(current);
+    const outline = $("lesson-outline");
+    const top = current.getBoundingClientRect().top - outline.getBoundingClientRect().top + outline.scrollTop;
+    if (top < outline.scrollTop + 60 || top > outline.scrollTop + outline.clientHeight * 0.7) {
+      outline.scrollTo({ top: top - outline.clientHeight / 3, behavior: "smooth" });
+    }
+  }
+}
+let spyFrame = 0;
+$("lesson-article").addEventListener("scroll", () => {
+  cancelAnimationFrame(spyFrame);
+  spyFrame = requestAnimationFrame(followOutline);
+}, { passive: true });
+$("lesson-outline").addEventListener("click", () => { spyLock = Date.now() + 900; });
