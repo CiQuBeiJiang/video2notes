@@ -178,6 +178,7 @@ function payloadFromForm() {
     no_vision: !$("vision").checked,
     no_scenes: !$("scenes").checked,
     no_review: !$("review").checked,
+    strict_review: $("review").checked && $("strict-review").checked,
     no_proofread: !$("proofread").checked,
     mindmap: $("mindmap").checked,
     reanalyze: $("reanalyze").checked,
@@ -808,3 +809,13 @@ function enableDesktop() {
 }
 window.addEventListener("pywebviewready", enableDesktop);
 enableDesktop();
+
+// 严格审核 only means something when 审核笔记 is on; remember the choice between launches.
+(() => {
+  const review = $("review"), strict = $("strict-review");
+  strict.checked = localStorage.getItem("keke-strict-review") === "1";
+  const sync = () => { strict.disabled = !review.checked; strict.parentElement.classList.toggle("disabled", !review.checked); };
+  strict.addEventListener("change", () => localStorage.setItem("keke-strict-review", strict.checked ? "1" : "0"));
+  review.addEventListener("change", sync);
+  sync();
+})();

@@ -290,6 +290,7 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
         "reanalyze": "--reanalyze",
         "revisualize": "--revisualize",
         "no_review": "--no-review",
+        "strict_review": "--strict-review",
         "no_proofread": "--no-proofread",
         "mindmap": "--mindmap",
     }

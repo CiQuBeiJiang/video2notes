@@ -57,6 +57,8 @@ def main() -> int:
     ap.add_argument("--profile", default="vocal", help="课程类型 profile（默认 vocal），或 profile JSON 路径")
     ap.add_argument("--no-proofread", action="store_true", help="跳过模型术语校对（仍做本地词表替换）")
     ap.add_argument("--no-review", action="store_true", help="跳过审核")
+    ap.add_argument("--strict-review", action="store_true",
+                    help="严格审核：用更强的 Pro 模型复核（一节课约多 ¥1）")
     ap.add_argument("--mindmap", action="store_true", help="在笔记里加思维导图（Mermaid）")
     ap.add_argument("--revisualize", action="store_true", help="只重做视觉选帧（保留转写和课程分析缓存）")
     ap.add_argument("--cue-library", type=Path, help="自定义视觉提示词库 JSON")
@@ -182,7 +184,7 @@ def main() -> int:
     step("7/9 审核")
     quality = {"lines": len(segs), "suspect_lines": n_suspect, "proofread": pr}
     if use_llm and not args.no_review:
-        review_model = llm.pick_review_model(cl, model)
+        review_model = llm.pick_review_model(cl, model, strict=args.strict_review)
         rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
                            force=redo, usage=usage)
         quality["review"] = rv

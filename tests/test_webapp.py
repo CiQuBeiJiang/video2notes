@@ -54,6 +54,14 @@ class WebAppTests(unittest.TestCase):
             }]}), encoding="utf-8")
             self.assertEqual(_lesson_video(out), video.resolve())
 
+    def test_review_model_is_cheap_unless_strict(self):
+        from unittest import mock
+        from v2n import llm
+        with mock.patch.dict("os.environ", {"DEEPSEEK_REVIEW_MODEL": ""}), \
+             mock.patch.object(llm, "_models", return_value=["deepseek-flash", "deepseek-v4-pro"]):
+            self.assertEqual(llm.pick_review_model(None, "deepseek-flash"), "deepseek-flash")
+            self.assertEqual(llm.pick_review_model(None, "deepseek-flash", strict=True), "deepseek-v4-pro")
+
     def test_usage_summary_adds_up_every_run(self):
         from v2n.webapp import _usage_summary
         with TemporaryDirectory() as directory:

@@ -44,7 +44,7 @@ python v2n.py lesson.mp4
 
 - 所有文字模型调用都按「模型 + 完整 prompt」的哈希缓存在 `cache/llm/`：转写、profile 或 prompt 一变就自动重算，不变就不花钱；`--reanalyze` 强制重做。
 - 分析和审核的 prompt 开头（系统提示 + 转写稿）一字不差，两者用同一模型时，审核那次的转写部分按 DeepSeek 缓存命中价计费。
-- 审核默认自动选更强的 Pro 模型（避免「自己审自己」），一小时课约 ¥0.1–0.2；在 `.env` 里设 `DEEPSEEK_REVIEW_MODEL=same` 可改用同一模型，更省。
+- 审核默认用和生成笔记相同的便宜模型，几乎不花钱。勾选「严格审核」（命令行 `--strict-review`）会改用更强的 Pro 模型复核，避免「自己审自己」，一节 90 分钟的课约多花 ¥1。在 `.env` 里设 `DEEPSEEK_REVIEW_MODEL=<模型名>` 可固定审核模型。
 - 每次运行的真实用量写在 `usage.json`。
 
 ### Profile

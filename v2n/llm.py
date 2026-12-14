@@ -43,12 +43,15 @@ def pick_model(cl) -> str:
     return ids[0] if ids else "deepseek-flash"
 
 
-def pick_review_model(cl, default: str) -> str:
-    """DEEPSEEK_REVIEW_MODEL if set ('same' = the analysis model); else a stronger model when
-    the API offers one, so the notes are not graded by the model that wrote them."""
+def pick_review_model(cl, default: str, strict: bool = False) -> str:
+    """Normal review uses the analysis model (cheap). Strict review uses a stronger model when
+    the API offers one, so the notes are not graded by the model that wrote them.
+    DEEPSEEK_REVIEW_MODEL (a model id, or 'same') overrides both."""
     env = os.getenv("DEEPSEEK_REVIEW_MODEL", "").strip()
     if env and env != "auto":
         return default if env == "same" else env
+    if not strict:
+        return default
     ids = _models(cl)
     for i in ids:
         if "pro" in i and "reason" not in i:

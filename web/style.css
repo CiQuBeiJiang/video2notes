@@ -954,3 +954,4 @@ body:not(.desktop) .path-field {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+.check-control.disabled { opacity: .45; }
