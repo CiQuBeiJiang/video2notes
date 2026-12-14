@@ -4,3 +4,4 @@ openai>=1.0             # DeepSeek 使用 OpenAI 兼容接口
 python-dotenv>=1.0
 # 非 Apple Silicon 机器可改用：faster-whisper>=1.0
 pywebview>=5.0          # 独立窗口（app.py）
+yt-dlp>=2024.1          # 从公开视频页面或视频直链导入

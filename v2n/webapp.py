@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import mimetypes
 import os
@@ -14,6 +15,7 @@ import threading
 import webbrowser
 from collections import deque
 from datetime import datetime, timezone
+from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,6 +43,7 @@ def _lesson_info(out: Path) -> dict | None:
     fmts = [f for f in ("html", "md") if (out / f"notes.{f}").is_file()]
     thumbnail = next((str(s.get("frame")) for s in sections
                       if s.get("frame") and (out / str(s["frame"])).is_file()), None)
+    source_type = str(notes.get("source_type") or "video")
     duration_seconds = max((float(s.get("end") or 0) for s in sections), default=0)
     evidence = (notes.get("quality") or {}).get("evidence") or {}
     video = _lesson_video(out)
@@ -52,11 +55,13 @@ def _lesson_info(out: Path) -> dict | None:
         "chapters": len(notes.get("chapters") or []),
         "thumbnail": thumbnail,
         "duration_seconds": duration_seconds,
-        "duration": _fmt_time(duration_seconds),
+        "duration": "" if source_type == "article" else _fmt_time(duration_seconds),
         "visuals": sum(1 for s in sections if s.get("frame")),
         "usage": _usage_summary(out),
-        "audit_ok": not evidence.get("no_evidence") and not evidence.get("weak_evidence"),
+        "audit_ok": source_type != "article" and not evidence.get("no_evidence") and not evidence.get("weak_evidence"),
         "video_available": video is not None,
+        "source_type": source_type,
+        "source_url": str(notes.get("source_url") or ""),
         "video_name": video.name if video else "",
         "has_mindmap": any("思维导图" in p.read_text(encoding="utf-8", errors="ignore")
                            for p in (out / "notes.md", out / "notes.html") if p.is_file()),
@@ -173,8 +178,10 @@ def lesson_detail(index: int) -> dict:
     return {
         **info,
         "summary": str(notes.get("summary") or ""),
+        "source_type": str(notes.get("source_type") or "video"),
+        "source_url": str(notes.get("source_url") or ""),
         "summary_points": [str(x) for x in notes.get("summary_points") or []],
-        "terms": _glossary_terms(),
+        "terms": [] if str(notes.get("source_type") or "video") == "article" else _glossary_terms(),
         "homework": [item(x) for x in notes.get("homework") or []],
         "practice": [item(x) for x in notes.get("practice") or []],
         "quiz": [{"q": str(q.get("q") or ""), "a": str(q.get("a") or ""),
@@ -387,16 +394,28 @@ def test_key() -> dict:
 
 
 def build_command(payload: dict) -> tuple[list[str], Path, str]:
+    source_url = str(payload.get("source_url") or "").strip()
     video_text = str(payload.get("video") or "").strip()
-    if not video_text:
-        raise ValueError("请填写视频文件路径")
-    video = Path(video_text).expanduser().resolve()
-    if not video.is_file():
-        raise ValueError(f"找不到视频：{video}")
+    if not source_url and not video_text:
+        raise ValueError("请粘贴课程网址或选择本地视频")
+    video = None
+    if source_url:
+        from .url_source import validate_public_url
+        source_url = validate_public_url(source_url)
+    else:
+        video = Path(video_text).expanduser().resolve()
+        if not video.is_file():
+            raise ValueError(f"找不到视频：{video}")
 
     out_text = str(payload.get("out") or "").strip()
-    out = Path(out_text).expanduser().resolve() if out_text \
-        else video.with_name(f"{video.stem}_notes")
+    if out_text:
+        out = Path(out_text).expanduser().resolve()
+    elif source_url:
+        key = sha256(source_url.encode()).hexdigest()[:12]
+        out = (ROOT / "user_data" / "notes" / f"web_{key}_notes").resolve()
+    else:
+        assert video is not None
+        out = video.with_name(f"{video.stem}_notes")
     fmt = str(payload.get("format") or "md")
     if fmt not in {"html", "md"}:
         raise ValueError("输出格式必须是 html 或 md")
@@ -406,10 +425,16 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     if backend not in {"auto", "mlx", "faster"}:
         raise ValueError("无效的转写后端")
 
-    command = [
-        sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", fmt,
-        "--model", model, "--lang", language, "--backend", backend,
-    ]
+    if source_url:
+        command = [
+            sys.executable, "-m", "v2n.url_source", source_url, "-o", str(out), "-f", fmt,
+            "--model", model, "--lang", language, "--backend", backend,
+        ]
+    else:
+        command = [
+            sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", fmt,
+            "--model", model, "--lang", language, "--backend", backend,
+        ]
     flags = {
         "no_vision": "--no-vision",
         "no_scenes": "--no-scenes",
@@ -459,12 +484,12 @@ class JobState:
     def start(self, payload: dict) -> None:
         command, out, fmt = build_command(payload)
         with self.lock:
-            if self.process is not None and self.process.poll() is None:
+            if self.status in {"running", "stopping"}:
                 raise ValueError("已有任务正在运行")
             self.status = "running"
             self.progress = 1.0
             self.steps, self.step_index = 9, 1
-            self.stage = "正在启动"
+            self.stage = "正在读取网址" if payload.get("source_url") else "正在启动"
             self.logs.clear()
             self.out = out
             self.fmt = fmt
@@ -618,6 +643,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({
                 "api_key_configured": active_key() is not None,
                 "ffmpeg_available": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+                "url_video_available": importlib.util.find_spec("yt_dlp") is not None,
                 "default_cue_library": str(ROOT / "v2n" / "visual_cues.json"),
             })
         elif path == "/api/keys":
@@ -649,6 +675,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
+        elif path == "/api/source-info":
+            try:
+                from .url_source import inspect_source
+                raw = (parse_qs(parsed.query).get("url") or [""])[0]
+                self._json(inspect_source(raw))
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                self._json({"error": f"网址读取失败：{exc}"}, HTTPStatus.BAD_REQUEST)
         elif path in {"/api/video-meta", "/api/video-preview"}:
             try:
                 raw = (parse_qs(parsed.query).get("path") or [""])[0]

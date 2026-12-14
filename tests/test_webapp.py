@@ -4,6 +4,7 @@ import unittest
 import json
 import shutil
 import subprocess
+from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -27,6 +28,21 @@ class WebAppTests(unittest.TestCase):
             self.assertIn("--no-vision", command)
             self.assertIn("--reanalyze", command)
             self.assertIn("small", command)
+
+    def test_build_command_accepts_public_url(self):
+        with mock.patch("v2n.url_source.validate_public_url", return_value="https://example.com/course"):
+            command, out, fmt = build_command({
+                "source_url": "https://example.com/course", "format": "md",
+                "model": "turbo", "backend": "auto", "lang": "zh",
+            })
+        self.assertEqual(fmt, "md")
+        self.assertIn("v2n.url_source", command)
+        self.assertIn("https://example.com/course", command)
+        self.assertTrue(out.name.endswith("_notes"))
+
+    def test_build_command_requires_a_source(self):
+        with self.assertRaisesRegex(ValueError, "课程网址"):
+            build_command({})
 
     def test_set_env_value_preserves_other_settings(self):
         with TemporaryDirectory() as directory:

@@ -13,6 +13,8 @@ let currentLesson = null;
 let lastState = { status: "idle", logs: [] };
 let desktop = null;
 let previewVersion = 0;
+let sourceInspectVersion = 0;
+let sourceInfo = null;
 let readingMode = localStorage.getItem("keke-reading-mode") || "stream";
 
 async function request(path, options = {}) {
@@ -60,24 +62,105 @@ function show(next) {
     : next === "run" ? "正在生成笔记" : "新笔记");
 }
 
-$("nav-new").addEventListener("click", () => {
+function goHome() {
   show(["running", "stopping"].includes(lastState.status) ? "run" : "new");
-});
+}
+
+$("nav-new").addEventListener("click", goHome);
+$("lesson-home").addEventListener("click", goHome);
 
 // ---- Video choice and real local preview ----
 window.setVideo = (path) => {
+  $("source-url").value = "";
+  sourceInfo = null;
   $("video").value = path || "";
   renderVideo();
   if (path) show("new");
 };
 
+function isWebUrl(value) {
+  return /^https?:\/\//i.test(value.trim());
+}
+
+function showEmptySource() {
+  $("dropzone").classList.remove("chosen");
+  $("drop-empty").hidden = false;
+  $("drop-chosen").hidden = true;
+  $("source-chosen").hidden = true;
+  $("selected-meta").hidden = true;
+  $("privacy-text").textContent = "本地视频只在这台 Mac 上处理，不会上传";
+}
+
+async function inspectSource() {
+  const url = $("source-url").value.trim();
+  if (!url) {
+    sourceInfo = null;
+    renderVideo();
+    return null;
+  }
+  if (!isWebUrl(url)) {
+    $("form-message").textContent = "请输入以 http:// 或 https:// 开头的完整网址。";
+    return null;
+  }
+  const version = ++sourceInspectVersion;
+  $("form-message").textContent = "";
+  $("source-url").closest(".source-entry").classList.add("loading");
+  try {
+    const info = await request("/api/source-info?url=" + encodeURIComponent(url));
+    if (version !== sourceInspectVersion) return null;
+    sourceInfo = info;
+    $("video").value = "";
+    $("dropzone").classList.add("chosen");
+    $("drop-empty").hidden = true;
+    $("drop-chosen").hidden = true;
+    $("source-chosen").hidden = false;
+    $("selected-meta").hidden = false;
+    $("video-name").textContent = info.title;
+    $("video-duration").textContent = info.kind === "video"
+      ? (info.duration || "在线视频") : "网页文章 · " + number(info.characters) + " 字";
+    $("run-filename").textContent = info.title;
+    $("source-card-title").textContent = info.title;
+    $("source-card-site").textContent = info.site || (info.kind === "video" ? "公开视频" : "网页文章");
+    const thumbnail = $("source-thumbnail");
+    const card = $("source-chosen");
+    if (info.thumbnail) {
+      thumbnail.src = info.thumbnail;
+      card.classList.add("has-thumbnail");
+    } else {
+      thumbnail.removeAttribute("src");
+      card.classList.remove("has-thumbnail");
+    }
+    $("run-preview").src = info.thumbnail || "";
+    $("privacy-text").textContent = info.kind === "video"
+      ? "公开视频会先下载到这台 Mac，再用现有流程处理"
+      : "网页正文会由这台 Mac 读取，并发送给当前文字模型整理";
+    return info;
+  } catch (error) {
+    if (version === sourceInspectVersion) {
+      sourceInfo = null;
+      showEmptySource();
+      $("form-message").textContent = error.message;
+    }
+    return null;
+  } finally {
+    if (version === sourceInspectVersion) $("source-url").closest(".source-entry").classList.remove("loading");
+  }
+}
+
 async function renderVideo() {
   const path = $("video").value.trim();
+  if (path && $("source-url").value.trim()) {
+    $("source-url").value = "";
+    sourceInfo = null;
+  } else if ($("source-url").value.trim()) {
+    return;
+  }
   const chosen = Boolean(path);
   const version = ++previewVersion;
   $("dropzone").classList.toggle("chosen", chosen);
   $("drop-empty").hidden = chosen;
   $("drop-chosen").hidden = !chosen;
+  $("source-chosen").hidden = true;
   $("selected-meta").hidden = !chosen;
   $("video").classList.toggle("has-value", chosen);
   if (!chosen) {
@@ -85,6 +168,7 @@ async function renderVideo() {
     $("run-preview").removeAttribute("src");
     $("video-duration").textContent = "";
     $("video-duration-player").textContent = "--:--";
+    showEmptySource();
     return;
   }
 
@@ -106,6 +190,28 @@ async function renderVideo() {
     if (version === previewVersion) $("video-duration").textContent = "无法读取时长";
   }
 }
+
+$("inspect-source").addEventListener("click", inspectSource);
+$("source-url").addEventListener("input", () => {
+  sourceInspectVersion += 1;
+  sourceInfo = null;
+  if (!$("source-url").value.trim()) renderVideo();
+});
+$("source-url").addEventListener("paste", () => {
+  window.setTimeout(() => { if (isWebUrl($("source-url").value)) inspectSource(); }, 0);
+});
+$("change-video").addEventListener("click", (event) => {
+  if ($("source-url").value.trim()) {
+    event.stopImmediatePropagation();
+    $("source-url").value = "";
+    sourceInfo = null;
+    showEmptySource();
+    $("source-url").focus();
+  } else if (!desktop) {
+    $("video").value = "";
+    renderVideo();
+  }
+});
 
 $("video-preview").addEventListener("load", () => {
   $("video-preview").classList.add("loaded");
@@ -139,6 +245,8 @@ async function loadConfig() {
     loadKeys();
     if (!config.ffmpeg_available) {
       $("form-message").textContent = "这台 Mac 上没找到 FFmpeg，请先安装后再处理视频。";
+    } else if (!config.url_video_available) {
+      $("form-message").textContent = "网页文章可以使用；在线视频导入组件尚未安装。";
     }
   } catch {
     setTone($("api-status"), "api-status", "连接不上本机服务", "bad");
@@ -261,8 +369,23 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// The chapter outline can independently get out of the way for focused reading.
+function setOutline(hidden) {
+  $("notes-layout").classList.toggle("outline-hidden", hidden);
+  const toggle = $("toggle-outline");
+  toggle.setAttribute("aria-expanded", String(!hidden));
+  toggle.setAttribute("aria-label", hidden ? "展开课程概览" : "收起课程概览");
+  toggle.title = hidden ? "展开课程概览" : "收起课程概览";
+  localStorage.setItem("keke-outline-hidden", hidden ? "1" : "0");
+}
+setOutline(localStorage.getItem("keke-outline-hidden") === "1");
+$("toggle-outline").addEventListener("click", () => {
+  setOutline(!$("notes-layout").classList.contains("outline-hidden"));
+});
+
 function payloadFromForm() {
   return {
+    source_url: $("source-url").value.trim(),
     video: $("video").value.trim(),
     out: $("out").value,
     format: document.querySelector('input[name="format"]:checked').value,
@@ -286,13 +409,17 @@ function payloadFromForm() {
 $("run-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("form-message").textContent = "";
-  if (!$("video").value.trim()) {
-    $("form-message").textContent = "先选一个课程视频。";
+  const url = $("source-url").value.trim();
+  const video = $("video").value.trim();
+  if (!url && !video) {
+    $("form-message").textContent = "请粘贴课程网址或选择一个本地视频。";
     return;
   }
   try {
+    if (url && !sourceInfo) await inspectSource();
+    if (url && !sourceInfo) return;
     await request("/api/run", { method: "POST", body: JSON.stringify(payloadFromForm()) });
-    $("run-filename").textContent = fileName($("video").value);
+    $("run-filename").textContent = sourceInfo?.title || fileName(video);
     show("run");
     await refreshStatus();
   } catch (error) {
@@ -449,6 +576,8 @@ async function loadLessons() {
 
 function lessonMeta(lesson) {
   const parts = [];
+  if (lesson.source_type === "article") parts.push("网页文章");
+  else if (lesson.source_type === "video_url") parts.push("在线视频");
   if (lesson.duration) parts.push(lesson.duration);
   if (lesson.sections) parts.push(lesson.sections + " 节");
   parts.push("已生成笔记");
@@ -554,6 +683,8 @@ function activateOutline(index, selectedButton) {
     const target = index < 0 ? $("lesson-article") : $("lesson-section-" + index);
     target?.scrollIntoView({ behavior: "smooth", block: index < 0 ? "start" : "start" });
     if (index < 0) $("lesson-article").scrollTop = 0;
+    requestAnimationFrame(updateReadingProgress);
+    setTimeout(updateReadingProgress, 420);
   } else {
     selectLessonSection(index, selectedButton);
   }
@@ -719,10 +850,11 @@ function demoBlock(section) {
 function sectionBody(section) {
   termsSeen = new Set();
   currentSectionTitle = section.title;
+  const article = currentLesson?.source_type === "article";
   return [
     itemBlock("", section.points, "points"),
-    itemBlock("容易出错", section.mistakes, "mistakes"),
-    itemBlock("练一练", section.exercises, "exercises"),
+    itemBlock(article ? "注意与限制" : "容易出错", section.mistakes, "mistakes"),
+    itemBlock(article ? "可以采取的行动" : "练一练", section.exercises, "exercises"),
     demoBlock(section),
   ].filter(Boolean);
 }
@@ -785,6 +917,7 @@ function lessonFigure(section) {
 function renderNotes(lesson) {
   const article = $("lesson-article");
   article.classList.toggle("stream-reading", readingMode === "stream");
+  $("reading-progress").hidden = readingMode !== "stream";
   if (readingMode !== "stream") {
     const overview = $("lesson-outline").querySelector("button");
     selectLessonSection(-1, overview);
@@ -825,6 +958,7 @@ function renderNotes(lesson) {
   if (log) article.append(log);
   markOutline($("lesson-outline").querySelector("button"));
   article.scrollTop = 0;
+  requestAnimationFrame(updateReadingProgress);
 }
 
 function sectionHeading(section, number) {
@@ -842,7 +976,8 @@ function sectionHeading(section, number) {
   range.title = "从这一节开头看视频";
   range.disabled = !currentLesson.video_available;
   range.addEventListener("click", () => seekLessonVideo(section.start));
-  head.append(badge, title, range);
+  head.append(badge, title);
+  if (currentLesson?.source_type !== "article") head.append(range);
   return head;
 }
 
@@ -1012,6 +1147,14 @@ enableDesktop();
 
 // ---- Outline follows the reading position (continuous reading mode) ----
 let spyLock = 0;  // after a click, let the smooth scroll finish before following again
+function updateReadingProgress() {
+  const article = $("lesson-article");
+  const remaining = article.scrollHeight - article.clientHeight;
+  const value = remaining > 0 ? Math.min(100, Math.max(0, article.scrollTop / remaining * 100)) : 0;
+  $("reading-progress-bar").style.width = value.toFixed(2) + "%";
+  $("reading-progress").setAttribute("aria-valuenow", String(Math.round(value)));
+}
+
 function followOutline() {
   if (readingMode !== "stream" || Date.now() < spyLock) return;
   const article = $("lesson-article");
@@ -1037,6 +1180,19 @@ function followOutline() {
 let spyFrame = 0;
 $("lesson-article").addEventListener("scroll", () => {
   cancelAnimationFrame(spyFrame);
-  spyFrame = requestAnimationFrame(followOutline);
+  spyFrame = requestAnimationFrame(() => {
+    updateReadingProgress();
+    followOutline();
+  });
 }, { passive: true });
+// WKWebView can route scrollIntoView through a nested scroller without dispatching the
+// non-bubbling event on the element listener above. Capture scroll events as a fallback.
+document.addEventListener("scroll", (event) => {
+  if (event.target !== $("lesson-article")) return;
+  cancelAnimationFrame(spyFrame);
+  spyFrame = requestAnimationFrame(() => {
+    updateReadingProgress();
+    followOutline();
+  });
+}, { passive: true, capture: true });
 $("lesson-outline").addEventListener("click", () => { spyLock = Date.now() + 900; });

@@ -40,8 +40,17 @@
         <form id="run-form" class="new-form" aria-label="新建笔记">
           <header class="page-heading">
             <h1>新笔记</h1>
-            <p>把课程视频变成可回看的重点笔记</p>
+            <p>粘贴课程网址，把视频或文章变成可回看的重点笔记</p>
           </header>
+
+          <div class="source-entry">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M2.8 10h14.4M10 2.8c2.2 2 3.2 4.4 3.2 7.2S12.2 15.2 10 17.2C7.8 15.2 6.8 12.8 6.8 10S7.8 4.8 10 2.8Z"/></svg>
+            <input id="source-url" type="url" inputmode="url" autocomplete="url" placeholder="粘贴课程或文章网址">
+            <button id="inspect-source" class="button primary" type="button">读取网址</button>
+          </div>
+          <p class="source-hint">支持公开的视频页面、视频直链和普通网页；登录、付费或加密内容暂不支持</p>
+
+          <div class="source-divider"><span>或使用本地视频</span></div>
 
           <div id="selected-meta" class="selected-meta" hidden>
             <div class="selected-title">
@@ -50,9 +59,9 @@
               <span class="meta-divider" aria-hidden="true"></span>
               <span id="video-duration">读取时长…</span>
             </div>
-            <button id="change-video" class="button subtle desktop-only" type="button">
+            <button id="change-video" class="button subtle" type="button">
               <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.8 7A6 6 0 0 0 4.2 5.1L2.5 7M3.2 11A6 6 0 0 0 13.8 13l1.7-2"/><path d="M2.5 3.7V7h3.3M15.5 14.3V11h-3.3"/></svg>
-              更换视频
+              更换来源
             </button>
           </div>
 
@@ -70,13 +79,21 @@
                 <svg viewBox="0 0 20 20"><path d="m7 5 8 5-8 5z"/></svg><span>0:00</span><i></i><span id="video-duration-player">--:--</span>
               </div>
             </div>
+            <div id="source-chosen" class="source-card" hidden>
+              <img id="source-thumbnail" alt="网址来源预览">
+              <div class="source-card-fallback">
+                <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="10"/><path d="M4 14h20M14 4c3 3 4.5 6.3 4.5 10S17 21 14 24c-3-3-4.5-6.3-4.5-10S11 7 14 4Z"/></svg>
+                <strong id="source-card-title"></strong>
+                <span id="source-card-site"></span>
+              </div>
+            </div>
           </div>
 
           <p class="privacy-line">
             <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="4" y="8" width="10" height="7" rx="2"/><path d="M6.5 8V5.8a2.5 2.5 0 0 1 5 0V8"/></svg>
-            视频只在这台 Mac 上处理，不会上传
+            <span id="privacy-text">本地视频只在这台 Mac 上处理，不会上传</span>
           </p>
-          <input id="video" name="video" class="path-field" type="text" autocomplete="off" placeholder="也可以粘贴视频文件的完整路径" required aria-label="视频文件路径">
+          <input id="video" name="video" class="path-field" type="text" autocomplete="off" placeholder="也可以粘贴视频文件的完整路径" aria-label="视频文件路径">
 
           <div class="command-bar">
             <fieldset class="format-control">
@@ -164,6 +181,7 @@
         <header class="lesson-header">
           <div><h1 id="lesson-title"></h1><p><span id="lesson-meta"></span><span id="lesson-audit" class="audit-ok" hidden>审核通过</span></p></div>
           <div class="lesson-actions">
+            <button id="lesson-home" class="button" type="button" title="回到首页（⌘N）"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m2.8 8.2 6.2-5 6.2 5M4.5 7.4v7h9v-7M7.2 14.4V10h3.6v4.4"/></svg>首页</button>
             <button id="lesson-reveal" class="button desktop-only" type="button">在 Finder 中显示</button>
           </div>
         </header>
@@ -173,6 +191,8 @@
           <button id="mode-video" type="button" role="tab" aria-selected="false"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2.5" y="4" width="13" height="10" rx="2"/><path d="m7.2 7 4.3 2-4.3 2z"/></svg>视频</button>
         </div>
         <div id="notes-layout" class="notes-layout">
+          <div id="reading-progress" class="reading-progress" role="progressbar" aria-label="阅读进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="reading-progress-bar"></span></div>
+          <button id="toggle-outline" class="icon-button outline-toggle" type="button" title="收起课程概览" aria-label="收起课程概览" aria-controls="lesson-outline" aria-expanded="true"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M8 4v12"/></svg></button>
           <nav id="lesson-outline" class="lesson-outline" aria-label="笔记目录"></nav>
           <article id="lesson-article" class="lesson-article"></article>
         </div>
