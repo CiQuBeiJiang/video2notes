@@ -111,6 +111,19 @@ def _lesson_video(out: Path) -> Path | None:
     return None
 
 
+# Terms so common in a singing lesson that highlighting them would light up every line.
+_PLAIN_TERMS = {"气息", "吸气", "呼气", "关闭", "通道", "节奏", "撑", "高音", "低音", "喉咙", "口腔",
+                "音准", "音色", "音域", "真声", "叹气"}
+
+
+def _glossary_terms() -> list[str]:
+    try:
+        glossary = json.loads((ROOT / "v2n" / "profiles" / "vocal.json").read_text(encoding="utf-8"))["glossary"]
+    except (OSError, json.JSONDecodeError, KeyError):
+        return []
+    return sorted({t for t in glossary if len(t) >= 2 and t not in _PLAIN_TERMS}, key=len, reverse=True)
+
+
 def lesson_detail(index: int) -> dict:
     paths = _history_paths()
     if not 0 <= index < len(paths):
@@ -161,6 +174,7 @@ def lesson_detail(index: int) -> dict:
         **info,
         "summary": str(notes.get("summary") or ""),
         "summary_points": [str(x) for x in notes.get("summary_points") or []],
+        "terms": _glossary_terms(),
         "homework": [item(x) for x in notes.get("homework") or []],
         "practice": [item(x) for x in notes.get("practice") or []],
         "quiz": [{"q": str(q.get("q") or ""), "a": str(q.get("a") or ""),
@@ -247,15 +261,129 @@ def set_env_value(path: Path, name: str, value: str) -> None:
     os.replace(temp, path)
 
 
-def api_key_configured() -> bool:
+def _env_value(name: str) -> str:
     path = ROOT / ".env"
     if not path.exists():
-        return False
+        return ""
     for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("DEEPSEEK_API_KEY="):
-            value = line.split("=", 1)[1].strip()
-            return bool(value and value != "sk-xxxxxxxx")
-    return False
+        if line.strip().startswith(f"{name}="):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def api_key_configured() -> bool:
+    value = _env_value("DEEPSEEK_API_KEY")
+    return bool(value and value != "sk-xxxxxxxx")
+
+
+# ---- Saved API keys (user_data/api_keys.json, 0600, gitignored) ----
+# The active key is mirrored into .env so the CLI uses it too. Keys never leave this
+# machine and the browser only ever sees a masked form.
+KEYS_FILE = ROOT / "user_data" / "api_keys.json"
+DEFAULT_BASE_URL = "https://api.deepseek.com"
+
+
+def _mask(key: str) -> str:
+    return key[:3] + "…" + key[-4:] if len(key) > 10 else "…"
+
+
+def _load_keys() -> dict:
+    try:
+        store = json.loads(KEYS_FILE.read_text(encoding="utf-8"))
+        if isinstance(store.get("keys"), list):
+            return store
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+    store = {"active": None, "keys": []}
+    if api_key_configured():  # adopt the key already in .env
+        store["keys"].append({"id": "k1", "name": "DeepSeek",
+                              "key": _env_value("DEEPSEEK_API_KEY"),
+                              "base_url": _env_value("DEEPSEEK_BASE_URL") or DEFAULT_BASE_URL})
+        store["active"] = "k1"
+    return store
+
+
+def _save_keys(store: dict) -> None:
+    KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temp = KEYS_FILE.with_suffix(".tmp")
+    temp.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.chmod(temp, 0o600)
+    os.replace(temp, KEYS_FILE)
+    active = active_key(store)
+    set_env_value(ROOT / ".env", "DEEPSEEK_API_KEY", active["key"] if active else "")
+    set_env_value(ROOT / ".env", "DEEPSEEK_BASE_URL", active["base_url"] if active else DEFAULT_BASE_URL)
+
+
+def active_key(store: dict | None = None) -> dict | None:
+    store = store or _load_keys()
+    return next((k for k in store["keys"] if k["id"] == store.get("active")), None)
+
+
+def keys_public() -> dict:
+    store = _load_keys()
+    return {
+        "active": store.get("active"),
+        "keys": [{"id": k["id"], "name": k["name"], "masked": _mask(k["key"]),
+                  "base_url": k["base_url"]} for k in store["keys"]],
+    }
+
+
+def add_key(name: str, key: str, base_url: str = "") -> dict:
+    key, name = key.strip(), (name.strip() or "DeepSeek")[:40]
+    base_url = (base_url.strip() or DEFAULT_BASE_URL).rstrip("/")
+    if len(key) < 12 or not key.startswith("sk-") or any(c.isspace() for c in key):
+        raise ValueError("API Key 格式看起来不正确，应以 sk- 开头")
+    if not base_url.startswith("https://"):
+        raise ValueError("接口地址需要以 https:// 开头")
+    store = _load_keys()
+    for k in store["keys"]:
+        if k["key"] == key:
+            k.update(name=name, base_url=base_url)
+            store["active"] = k["id"]
+            break
+    else:
+        n = 1 + max([int(k["id"][1:]) for k in store["keys"] if k["id"][1:].isdigit()] or [0])
+        store["keys"].append({"id": f"k{n}", "name": name, "key": key, "base_url": base_url})
+        store["active"] = f"k{n}"
+    _save_keys(store)
+    return keys_public()
+
+
+def activate_key(key_id: str) -> dict:
+    store = _load_keys()
+    if not any(k["id"] == key_id for k in store["keys"]):
+        raise ValueError("找不到这个 API Key")
+    store["active"] = key_id
+    _save_keys(store)
+    return keys_public()
+
+
+def delete_key(key_id: str) -> dict:
+    store = _load_keys()
+    store["keys"] = [k for k in store["keys"] if k["id"] != key_id]
+    if store.get("active") == key_id:
+        store["active"] = store["keys"][0]["id"] if store["keys"] else None
+    _save_keys(store)
+    return keys_public()
+
+
+def test_key() -> dict:
+    """Ask the API for its model list with the active key: proves the key and network work."""
+    key = active_key()
+    if not key:
+        return {"ok": False, "error": "还没有添加 API Key"}
+    try:
+        from openai import OpenAI
+        client = OpenAI(api_key=key["key"], base_url=key["base_url"], timeout=8, max_retries=0)
+        models = [m.id for m in client.models.list().data]
+        return {"ok": True, "models": models[:8]}
+    except Exception as exc:  # report, never raise: this is a status check
+        text = str(exc)
+        if "401" in text or "Authentication" in text or "invalid" in text.lower():
+            text = "Key 无效或已过期"
+        elif "timed out" in text.lower() or "connect" in text.lower():
+            text = "连不上服务器，请检查网络"
+        return {"ok": False, "error": text[:160]}
 
 
 def build_command(payload: dict) -> tuple[list[str], Path, str]:
@@ -306,6 +434,14 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     return command, out, fmt
 
 
+def _job_env() -> dict:
+    env = os.environ.copy()
+    key = active_key()
+    if key:  # the switcher wins over anything exported in the launching shell
+        env["DEEPSEEK_API_KEY"], env["DEEPSEEK_BASE_URL"] = key["key"], key["base_url"]
+    return env
+
+
 class JobState:
     def __init__(self):
         self.lock = threading.RLock()
@@ -343,7 +479,7 @@ class JobState:
                     stderr=subprocess.STDOUT,
                     text=True,
                     bufsize=1,
-                    env=os.environ.copy(),
+                    env=_job_env(),
                     start_new_session=os.name != "nt",
                 )
             except Exception:
@@ -480,10 +616,12 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path == "/api/config":
             self._json({
-                "api_key_configured": api_key_configured(),
+                "api_key_configured": active_key() is not None,
                 "ffmpeg_available": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
                 "default_cue_library": str(ROOT / "v2n" / "visual_cues.json"),
             })
+        elif path == "/api/keys":
+            self._json(keys_public())
         elif path == "/api/status":
             self._json(STATE.snapshot())
         elif path == "/api/lessons":
@@ -550,12 +688,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "lesson": remember_lesson(Path(str(payload.get("out") or "")))})
             elif path == "/api/stop":
                 self._json({"ok": STATE.stop()})
-            elif path == "/api/key":
-                key = str(payload.get("key") or "").strip()
-                if len(key) < 12 or not key.startswith("sk-"):
-                    raise ValueError("API Key 格式看起来不正确")
-                set_env_value(ROOT / ".env", "DEEPSEEK_API_KEY", key)
-                self._json({"ok": True, "api_key_configured": True})
+            elif path == "/api/key":  # kept for older pages: add + activate
+                self._json({"ok": True, **add_key("DeepSeek", str(payload.get("key") or ""))})
+            elif path == "/api/keys":
+                self._json({"ok": True, **add_key(str(payload.get("name") or ""),
+                                                  str(payload.get("key") or ""),
+                                                  str(payload.get("base_url") or ""))})
+            elif path == "/api/keys/activate":
+                self._json({"ok": True, **activate_key(str(payload.get("id") or ""))})
+            elif path == "/api/keys/delete":
+                self._json({"ok": True, **delete_key(str(payload.get("id") or ""))})
+            elif path == "/api/keys/test":
+                self._json(test_key())
             else:
                 self._json({"error": "接口不存在"}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:

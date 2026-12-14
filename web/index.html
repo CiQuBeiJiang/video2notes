@@ -10,7 +10,9 @@
 <body>
   <div class="app-shell">
     <aside class="library" aria-label="课程资料库">
-      <div class="traffic-space" aria-hidden="true"></div>
+      <div class="library-top">
+        <button id="hide-sidebar" class="icon-button" type="button" title="隐藏侧边栏（⌃⌘S）" aria-label="隐藏侧边栏"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M8 4v12"/></svg></button>
+      </div>
       <nav class="library-nav">
         <button id="nav-new" class="library-new selected" type="button">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5v13M3.5 10h13"/></svg>
@@ -26,11 +28,12 @@
           <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h12M9 3v12"/></svg>
           添加已有笔记
         </button>
-        <span id="api-status" class="api-status">正在检查 API…</span>
+        <button id="api-status" class="api-status" type="button" title="管理 API Key">正在检查 API…</button>
       </footer>
     </aside>
 
     <main class="workspace">
+      <button id="show-sidebar" class="icon-button show-sidebar" type="button" title="显示侧边栏（⌃⌘S）" aria-label="显示侧边栏"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M8 4v12"/></svg></button>
       <header class="browser-titlebar"><strong id="view-title">课刻</strong></header>
 
       <section id="view-new" class="view view-new">
@@ -118,11 +121,6 @@
                   <h3>阅读体验</h3>
                   <label class="setting-row" for="reading-mode"><span>笔记浏览方式<small>默认从头到尾连续阅读</small></span><select id="reading-mode"><option value="stream" selected>连续阅读（推荐）</option><option value="section">逐节阅读</option></select></label>
                 </section>
-                <section>
-                  <h3>DeepSeek API Key</h3>
-                  <div class="key-row"><input id="api-key" type="password" autocomplete="new-password" placeholder="sk-…"><button id="save-key" class="button" type="button">保存</button></div>
-                  <p class="setting-note">只保存在本机的 .env 文件中。</p>
-                </section>
               </div>
             </details>
             <button id="run-button" class="button primary run-button" type="submit"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m6 4 8 5-8 5z"/></svg>生成笔记</button>
@@ -193,6 +191,32 @@
       </section>
     </main>
   </div>
+  <dialog id="api-dialog" class="api-dialog" aria-labelledby="api-dialog-title">
+    <header>
+      <div><h2 id="api-dialog-title">API 连接</h2><p>Key 只保存在这台 Mac 上</p></div>
+      <button id="api-close" class="sheet-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <section>
+      <h3>已保存的 Key</h3>
+      <ul id="api-list" class="api-list"></ul>
+      <p id="api-empty" class="api-empty">还没有 Key。在下面添加一个就能开始用。</p>
+    </section>
+    <div class="api-test">
+      <span id="api-test-result" class="api-test-result"></span>
+      <button id="api-test" class="button" type="button">测试连接</button>
+    </div>
+    <form id="api-add" class="api-add">
+      <h3>添加 Key</h3>
+      <div class="api-fields">
+        <input id="api-name" type="text" maxlength="40" placeholder="名称，例如：个人账号">
+        <input id="api-key" type="password" autocomplete="new-password" placeholder="sk-…" required>
+        <details class="api-more"><summary>接口地址（一般不用改）</summary>
+          <input id="api-base" type="text" placeholder="https://api.deepseek.com"></details>
+      </div>
+      <p id="api-message" class="message" role="alert"></p>
+      <button class="button primary" type="submit">保存并使用</button>
+    </form>
+  </dialog>
   <script src="/app.js"></script>
 </body>
 </html>

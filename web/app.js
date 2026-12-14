@@ -136,10 +136,7 @@ document.addEventListener("drop", (event) => event.preventDefault());
 async function loadConfig() {
   try {
     const config = await request("/api/config");
-    setTone($("api-status"), "api-status",
-      config.api_key_configured ? "DeepSeek 已连接" : "还没填 API Key",
-      config.api_key_configured ? "good" : "bad");
-    if (!config.api_key_configured) $("advanced").open = true;
+    loadKeys();
     if (!config.ffmpeg_available) {
       $("form-message").textContent = "这台 Mac 上没找到 FFmpeg，请先安装后再处理视频。";
     }
@@ -155,15 +152,112 @@ $("reading-mode").addEventListener("change", () => {
   localStorage.setItem("keke-reading-mode", readingMode);
   if (currentLesson && view === "lesson") renderNotes(currentLesson);
 });
-$("save-key").addEventListener("click", async () => {
-  const key = $("api-key").value.trim();
-  $("form-message").textContent = "";
+// ---- API keys: the footer button shows the connection and opens the manager ----
+let apiState = { active: null, keys: [] };
+let apiChecked = null;  // null = not tested yet, true/false = last test result
+
+function paintApiStatus() {
+  const active = apiState.keys.find((k) => k.id === apiState.active);
+  if (!active) { setTone($("api-status"), "api-status", "未连接 · 添加 API", "bad"); return; }
+  if (apiChecked === false) { setTone($("api-status"), "api-status", active.name + " 连接失败", "bad"); return; }
+  setTone($("api-status"), "api-status", active.name + (apiChecked ? " 已连接" : " · 检查中"), apiChecked ? "good" : "");
+}
+
+function renderApiList() {
+  const list = $("api-list");
+  list.replaceChildren();
+  $("api-empty").hidden = apiState.keys.length > 0;
+  apiState.keys.forEach((k) => {
+    const li = document.createElement("li");
+    li.className = k.id === apiState.active ? "active" : "";
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "api-pick";
+    const name = document.createElement("strong");
+    name.textContent = k.name;
+    const meta = document.createElement("small");
+    meta.textContent = k.masked + (k.base_url.includes("api.deepseek.com") ? "" : " · " + k.base_url.replace("https://", ""));
+    pick.append(name, meta);
+    pick.addEventListener("click", () => apiCall("/api/keys/activate", { id: k.id }));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "api-delete";
+    del.textContent = "删除";
+    del.addEventListener("click", () => {
+      if (confirm("删除「" + k.name + "」这个 Key？")) apiCall("/api/keys/delete", { id: k.id });
+    });
+    li.append(pick, del);
+    list.append(li);
+  });
+}
+
+async function apiCall(url, body) {
+  $("api-message").textContent = "";
   try {
-    await request("/api/key", { method: "POST", body: JSON.stringify({ key }) });
-    $("api-key").value = "";
-    setTone($("api-status"), "api-status", "DeepSeek 已连接", "good");
+    apiState = await request(url, { method: "POST", body: JSON.stringify(body) });
+    apiChecked = null;
+    renderApiList();
+    paintApiStatus();
+    testApi();
+    return true;
   } catch (error) {
-    $("form-message").textContent = error.message;
+    $("api-message").textContent = error.message;
+    return false;
+  }
+}
+
+async function testApi() {
+  $("api-test-result").className = "api-test-result";
+  $("api-test-result").textContent = apiState.active ? "正在测试…" : "";
+  if (!apiState.active) { apiChecked = null; paintApiStatus(); return; }
+  try {
+    const result = await request("/api/keys/test", { method: "POST", body: "{}" });
+    apiChecked = !!result.ok;
+    $("api-test-result").textContent = result.ok ? "连接正常" : result.error;
+    $("api-test-result").classList.add(result.ok ? "good" : "bad");
+  } catch (error) {
+    apiChecked = false;
+    $("api-test-result").textContent = error.message;
+    $("api-test-result").classList.add("bad");
+  }
+  paintApiStatus();
+}
+
+async function loadKeys() {
+  try {
+    apiState = await request("/api/keys");
+    renderApiList();
+    paintApiStatus();
+    testApi();
+  } catch {
+    setTone($("api-status"), "api-status", "连接不上本机服务", "bad");
+  }
+}
+
+$("api-status").addEventListener("click", () => { $("api-dialog").showModal(); renderApiList(); });
+$("api-close").addEventListener("click", () => $("api-dialog").close());
+$("api-dialog").addEventListener("click", (event) => { if (event.target === $("api-dialog")) $("api-dialog").close(); });
+$("api-test").addEventListener("click", testApi);
+$("api-add").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const ok = await apiCall("/api/keys", {
+    name: $("api-name").value, key: $("api-key").value, base_url: $("api-base").value,
+  });
+  if (ok) { $("api-key").value = ""; $("api-name").value = ""; $("api-base").value = ""; }
+});
+
+// ---- Collapsible sidebar ----
+function setSidebar(hidden) {
+  document.body.classList.toggle("sidebar-hidden", hidden);
+  localStorage.setItem("keke-sidebar-hidden", hidden ? "1" : "0");
+}
+setSidebar(localStorage.getItem("keke-sidebar-hidden") === "1");
+$("hide-sidebar").addEventListener("click", () => setSidebar(true));
+$("show-sidebar").addEventListener("click", () => setSidebar(false));
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey && event.metaKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    setSidebar(!document.body.classList.contains("sidebar-hidden"));
   }
 });
 
@@ -475,7 +569,7 @@ function noteSummary(text, points = []) {
     body.append(copy);
   }
   if (points.length) {
-    const list = document.createElement("ul");
+    const list = document.createElement("ol");
     points.forEach((p) => {
       const li = document.createElement("li");
       li.textContent = p;
@@ -488,11 +582,44 @@ function noteSummary(text, points = []) {
 }
 
 // One note item: its text, a timestamp that jumps the video, and any review/evidence warnings.
+// Emphasis that comes from the text itself, not from guessing importance:
+// a short lead-in before "：" is bold, and the first mention of a course term in a section is marked.
+let termPattern = null;
+let termsSeen = new Set();
+function richText(text) {
+  const span = document.createElement("span");
+  let rest = text;
+  const colon = text.indexOf("：");
+  if (colon > 0 && colon <= 14) {
+    const lead = document.createElement("strong");
+    lead.className = "lead";
+    lead.textContent = text.slice(0, colon + 1);
+    span.append(lead);
+    rest = text.slice(colon + 1);
+  }
+  if (!termPattern) { span.append(rest); return span; }
+  let last = 0;
+  for (const match of rest.matchAll(termPattern)) {
+    if (termsSeen.has(match[0])) continue;
+    termsSeen.add(match[0]);
+    span.append(rest.slice(last, match.index));
+    const term = document.createElement("b");
+    term.className = "term";
+    term.textContent = match[0];
+    span.append(term);
+    last = match.index + match[0].length;
+  }
+  span.append(rest.slice(last));
+  return span;
+}
+
+// Review and evidence warnings are collected here and listed once, at the end of the note.
+let reviewNotes = [];
+let currentSectionTitle = "";
+
 function noteItem(it) {
   const li = document.createElement("li");
-  const text = document.createElement("span");
-  text.textContent = it.text;
-  li.append(text);
+  li.append(richText(it.text));
   if (it.at != null) {
     const t = document.createElement("button");
     t.type = "button";
@@ -503,14 +630,50 @@ function noteItem(it) {
     t.addEventListener("click", () => seekLessonVideo(it.at));
     li.append(t);
   }
-  (it.flags || []).forEach((f) => {
-    const flag = document.createElement("p");
-    flag.className = "flag";
-    flag.textContent = f;
-    li.append(flag);
-  });
-  if ((it.flags || []).length) li.classList.add("flagged");
+  (it.flags || []).forEach((f) => reviewNotes.push({ where: currentSectionTitle, text: it.text, flag: f, at: it.at }));
   return li;
+}
+
+function reviewLog() {
+  if (!reviewNotes.length) return null;
+  const details = document.createElement("details");
+  details.className = "review-log";
+  details.id = "lesson-checks";
+  const summary = document.createElement("summary");
+  summary.textContent = "审核记录 · " + reviewNotes.length + " 条需要留意";
+  const hint = document.createElement("p");
+  hint.className = "review-hint";
+  hint.textContent = "AI 复核时觉得这些地方和老师原话对不上，或者是复核时补进来的。拿不准就点时间听一下原话。";
+  const list = document.createElement("ol");
+  reviewNotes.forEach((r) => {
+    const li = document.createElement("li");
+    const where = document.createElement("small");
+    where.textContent = r.where;
+    const text = document.createElement("p");
+    text.textContent = r.text;
+    const flag = document.createElement("p");
+    flag.className = "review-flag";
+    flag.textContent = r.flag;
+    li.append(where, text, flag);
+    if (r.at != null) {
+      const t = document.createElement("button");
+      t.type = "button";
+      t.className = "ts";
+      t.textContent = "听原话 " + formatTime(r.at);
+      t.disabled = !currentLesson.video_available;
+      t.addEventListener("click", () => seekLessonVideo(r.at));
+      li.append(t);
+    }
+    list.append(li);
+  });
+  details.append(summary, hint, list);
+  return details;
+}
+
+function startNotes(lesson) {
+  reviewNotes = [];
+  const terms = lesson.terms || [];
+  termPattern = terms.length ? new RegExp(terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
 }
 
 function itemBlock(title, items, kind) {
@@ -552,15 +715,19 @@ function demoBlock(section) {
 }
 
 function sectionBody(section) {
+  termsSeen = new Set();
+  currentSectionTitle = section.title;
   return [
     itemBlock("", section.points, "points"),
     itemBlock("容易出错", section.mistakes, "mistakes"),
-    itemBlock("练习", section.exercises, "exercises"),
+    itemBlock("练一练", section.exercises, "exercises"),
     demoBlock(section),
   ].filter(Boolean);
 }
 
 function reviewBlock(lesson) {
+  currentSectionTitle = "课后复习";
+  termsSeen = new Set();
   const parts = [
     itemBlock("老师布置的作业", lesson.homework, "homework"),
     itemBlock("课堂练习（可回家重复）", lesson.practice, "exercises"),
@@ -578,12 +745,7 @@ function reviewBlock(lesson) {
       const a = document.createElement("p");
       a.textContent = q.a;
       d.append(sum, a);
-      (q.flags || []).forEach((f) => {
-        const flag = document.createElement("p");
-        flag.className = "flag";
-        flag.textContent = f;
-        d.append(flag);
-      });
+      (q.flags || []).forEach((f) => reviewNotes.push({ where: "自测", text: q.q, flag: f, at: null }));
       block.append(d);
     });
     parts.push(block);
@@ -627,27 +789,27 @@ function renderNotes(lesson) {
     return;
   }
   article.replaceChildren();
+  startNotes(lesson);
   const title = document.createElement("h2");
   title.textContent = lesson.title;
   article.append(title, noteSummary(lesson.one_liner, lesson.summary_points || []));
+  let number = 0;
   (lesson.chapters_detail || []).forEach((chapter, chapterIndex) => {
     const group = document.createElement("section");
     group.className = "stream-chapter";
     const chapterTitle = document.createElement("h2");
-    chapterTitle.textContent = chapter.title;
+    const eyebrow = document.createElement("small");
+    eyebrow.textContent = "第 " + (chapterIndex + 1) + " 部分";
+    chapterTitle.append(eyebrow, chapter.title);
     group.append(chapterTitle);
     chapter.sections.forEach((sectionIndex) => {
       const section = lesson.sections_detail[sectionIndex];
       if (!section) return;
+      number += 1;
       const block = document.createElement("section");
       block.className = "stream-section";
       block.id = "lesson-section-" + sectionIndex;
-      const sectionTitle = document.createElement("h3");
-      sectionTitle.textContent = section.title;
-      const range = document.createElement("p");
-      range.className = "section-range";
-      range.textContent = formatTime(section.start) + " – " + formatTime(section.end);
-      block.append(sectionTitle, range, ...sectionBody(section));
+      block.append(sectionHeading(section, number), ...sectionBody(section));
       const figure = lessonFigure(section);
       if (figure) block.append(figure);
       group.append(block);
@@ -657,14 +819,36 @@ function renderNotes(lesson) {
   });
   const review = reviewBlock(lesson);
   if (review) article.append(review);
+  const log = reviewLog();
+  if (log) article.append(log);
   markOutline($("lesson-outline").querySelector("button"));
   article.scrollTop = 0;
+}
+
+function sectionHeading(section, number) {
+  const head = document.createElement("header");
+  head.className = "section-head";
+  const badge = document.createElement("span");
+  badge.className = "section-no";
+  badge.textContent = String(number).padStart(2, "0");
+  const title = document.createElement("h3");
+  title.textContent = section.title;
+  const range = document.createElement("button");
+  range.type = "button";
+  range.className = "section-range";
+  range.textContent = formatTime(section.start) + " – " + formatTime(section.end);
+  range.title = "从这一节开头看视频";
+  range.disabled = !currentLesson.video_available;
+  range.addEventListener("click", () => seekLessonVideo(section.start));
+  head.append(badge, title, range);
+  return head;
 }
 
 function selectLessonSection(index, selectedButton) {
   markOutline(selectedButton);
   const article = $("lesson-article");
   article.replaceChildren();
+  startNotes(currentLesson);
   const section = index < 0 ? currentLesson.sections_detail[0] : currentLesson.sections_detail[index];
   if (!section) return;
 
@@ -674,11 +858,15 @@ function selectLessonSection(index, selectedButton) {
     article.append(title, noteSummary(currentLesson.one_liner, currentLesson.summary_points || []));
     const review = reviewBlock(currentLesson);
     if (review) article.append(review);
+    const log = reviewLog();
+    if (log) article.append(log);
     return;
   }
-  article.append(title, ...sectionBody(section));
+  article.append(sectionHeading(section, index + 1), ...sectionBody(section));
   const figure = lessonFigure(section);
   if (figure) article.append(figure);
+  const log = reviewLog();
+  if (log) article.append(log);
 }
 
 function renderMindmap(lesson) {
