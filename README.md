@@ -141,3 +141,7 @@ cp .env.example .env        # 然后填入 DEEPSEEK_API_KEY
 
 - [BiliNote](https://github.com/JefferyHcool/BiliNote)：支持多个平台的视频笔记工具，适合通用的视频总结。
 - [lecture2notes](https://github.com/HHousen/lecture2notes)：面向有幻灯片的讲座。
+
+## 许可证
+
+[MIT](LICENSE)
