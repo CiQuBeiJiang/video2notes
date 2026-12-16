@@ -76,5 +76,13 @@ Keep the ribs open.
         self.assertEqual(segments[1]["id"], 1)
 
 
+class SubtitleFallbackTests(unittest.TestCase):
+    def test_subtitle_failure_falls_back_to_whisper(self):
+        from unittest import mock
+        from v2n import url_source
+        with mock.patch.object(url_source, "_fetch_manual_subtitle", side_effect=RuntimeError("429")):
+            self.assertEqual(url_source._download_manual_subtitle("https://x", Path("."), "a", "auto"), (None, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

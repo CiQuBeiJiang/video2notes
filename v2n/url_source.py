@@ -249,6 +249,15 @@ def _pick_manual_subtitle(data: dict, language: str) -> str | None:
 
 
 def _download_manual_subtitle(url: str, folder: Path, stem: str, language: str) -> tuple[Path | None, str]:
+    """Subtitles are a shortcut, never a requirement: if the site refuses them, use Whisper."""
+    try:
+        return _fetch_manual_subtitle(url, folder, stem, language)
+    except Exception as exc:  # yt-dlp raises many site-specific errors (429 is common here)
+        print(f"  · 网页字幕下载失败，改用语音识别（{type(exc).__name__}）", flush=True)
+        return None, ""
+
+
+def _fetch_manual_subtitle(url: str, folder: Path, stem: str, language: str) -> tuple[Path | None, str]:
     """Download one human-provided subtitle track; automatic captions still use Whisper."""
     from yt_dlp import YoutubeDL
 
