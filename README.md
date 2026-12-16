@@ -8,7 +8,7 @@ python v2n.py lesson.mp4
 
 桌面版首页可以直接粘贴公开网址：
 
-- 公共视频页或视频直链：先下载到本机，再复用完整的视频转写、视觉选帧、审核与导图流程。
+- 公共视频页或视频直链：先下载到本机；有人工字幕时优先保留字幕和时间戳，没有时再用 Whisper，然后复用视觉选帧、审核与导图流程。
 - 普通网页文章：提取正文后生成摘要、分节重点、注意事项、行动建议和自测题。
 - 登录、付费、DRM 加密或只在浏览器脚本中加载的页面暂不支持；本地视频仍可拖入作为备用入口。
 
@@ -53,10 +53,9 @@ python v2n.py lesson.mp4
 - 审核默认用和生成笔记相同的便宜模型，几乎不花钱。勾选「严格审核」（命令行 `--strict-review`）会改用更强的 Pro 模型复核，避免「自己审自己」，一节 90 分钟的课约多花 ¥1。在 `.env` 里设 `DEEPSEEK_REVIEW_MODEL=<模型名>` 可固定审核模型。
 - 每次运行的真实用量写在 `usage.json`。
 
-### Profile
+### 内容侧重
 
-课程类型相关的东西（术语表、Whisper 提示、已知易错词、栏目名、示范/截图/审核侧重点）集中在 `v2n/profiles/vocal.json`。
-以后做别的课程类型，复制一份改内容，用 `--profile 名字` 选择即可。
+用户不需要先选课程类型。程序会根据标题和转写内容自动判断笔记应偏重什么：声乐等实践课保留值得反复听的声音示范与动作画面；机器学习等讲解课偏重文字、公式、课件和图表，不额外截取意义不大的音频。内部策略集中在 `v2n/profiles/`，高级用户仍可用 `--profile 名字` 手动覆盖。
 
 ## 安装（macOS / Apple Silicon）
 
@@ -108,6 +107,9 @@ scripts/make_app.sh              # 或生成可双击的 dist/Video2Notes.app，
 .venv/bin/python v2n.py 第3课.mp4 --no-vision     # 不上传候选截图，使用文字推断的画面时刻
 .venv/bin/python v2n.py 第3课.mp4 --no-llm        # 没有 key 时测试整条流程（按 3 分钟分段）
 .venv/bin/python v2n.py 第3课.mp4 --model small   # 更快但准确率低：tiny/small/medium/large-v3/turbo
+.venv/bin/python v2n.py 第3课.mp4 --lang auto     # 自动识别语言（默认；中英混讲推荐）
+.venv/bin/python v2n.py lesson.mp4 --note-lang en # 生成英文笔记（默认 zh 中文）
+.venv/bin/python v2n.py lesson.mp4 --profile machine_learning # 可选：手动覆盖自动判断
 .venv/bin/python v2n.py 第3课.mp4 --no-scenes     # 跳过镜头检测（长视频更快）
 .venv/bin/python v2n.py 第3课.mp4 --cue-library my_cues.json  # 使用自定义视觉提示词库
 .venv/bin/python v2n.py 第3课.mp4 --force         # 忽略所有缓存

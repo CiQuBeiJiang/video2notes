@@ -1,0 +1,26 @@
+{
+  "name": "machine_learning",
+  "label": "机器学习课",
+  "whisper_prompt": "This is a machine learning lecture. Accurately transcribe mathematical terms, model names, acronyms, and code concepts. ",
+  "role": "熟悉机器学习、统计学和计算机科学的课程笔记整理助手",
+  "glossary": [
+    "machine learning", "supervised learning", "unsupervised learning", "regression",
+    "classification", "training set", "validation set", "test set", "feature", "label",
+    "loss function", "cost function", "gradient descent", "learning rate", "parameter",
+    "weight", "bias", "overfitting", "underfitting", "regularization", "cross-validation",
+    "neural network", "backpropagation", "decision tree", "support vector machine",
+    "clustering", "K-means", "principal component analysis", "precision", "recall", "F1 score"
+  ],
+  "known_fixes": {},
+  "sections": {
+    "points": "核心概念与推导",
+    "mistakes": "常见误区与限制",
+    "exercises": "例题、实验与练习"
+  },
+  "demo_hint": "讲解类课程不单独截取音频；公式推导、例题、代码演示和实验结果通过时间戳和关键画面回看",
+  "figure_hint": "最能解释本节概念的课件、公式、图表、决策边界、模型结构或代码画面",
+  "review_focus": "机器学习定义、数学关系、训练流程、评估指标、模型假设和适用条件是否准确",
+  "media": {
+    "audio_demos": false
+  }
+}

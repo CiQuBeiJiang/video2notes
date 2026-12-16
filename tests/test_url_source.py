@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
 
-from v2n.url_source import _ArticleParser, _normalize_article, validate_public_url
+from v2n.url_source import (_ArticleParser, _normalize_article, _pick_manual_subtitle,
+                            subtitle_segments, validate_public_url)
 
 
 class UrlSourceTests(unittest.TestCase):
@@ -36,6 +39,41 @@ class UrlSourceTests(unittest.TestCase):
         self.assertEqual(notes["source_type"], "article")
         self.assertNotIn("at", notes["sections"][0]["points"][0])
         self.assertEqual(notes["chapters"][0]["sections"], [0])
+
+    def test_article_can_be_normalized_as_english_notes(self):
+        notes = _normalize_article({
+            "title": "Gradient Descent", "one_liner": "An optimization method.",
+            "summary_points": ["Follow the negative gradient."],
+            "sections": [{"title": "Update rule", "points": ["Choose a learning rate."],
+                          "cautions": [], "actions": []}], "quiz": [],
+        }, "Fallback", "https://example.com/ml", "en")
+        self.assertEqual(notes["note_language"], "en")
+        self.assertEqual(notes["chapters"][0]["title"], "Article outline")
+
+    def test_manual_subtitle_prefers_requested_language(self):
+        data = {"language": "en", "subtitles": {"zh-Hans": [{}], "en": [{}]}}
+        self.assertEqual(_pick_manual_subtitle(data, "en"), "en")
+        self.assertEqual(_pick_manual_subtitle(data, "zh"), "zh-Hans")
+
+    def test_webvtt_becomes_timestamped_sentences(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "lesson.en.vtt"
+            path.write_text("""WEBVTT
+
+00:00:01.000 --> 00:00:03.000
+Breath support is not about pushing
+
+00:00:03.000 --> 00:00:05.000
+more air.
+
+00:00:06.000 --> 00:00:08.000
+Keep the ribs open.
+""", encoding="utf-8")
+            segments = subtitle_segments(path)
+        self.assertEqual(len(segments), 2)
+        self.assertEqual(segments[0]["text"], "Breath support is not about pushing more air.")
+        self.assertEqual((segments[0]["start"], segments[0]["end"]), (1.0, 5.0))
+        self.assertEqual(segments[1]["id"], 1)
 
 
 if __name__ == "__main__":

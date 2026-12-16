@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
 
-from . import llm
+from . import llm, prompts
 from .usage import UsageTracker
 
 
@@ -174,6 +174,8 @@ def _video_info(url: str) -> dict | None:
     if not isinstance(data, dict) or not data.get("formats"):
         return None
     duration = float(data.get("duration") or 0)
+    subtitle_languages = [str(key) for key in (data.get("subtitles") or {})
+                          if key != "live_chat"]
     return {
         "kind": "video",
         "url": url,
@@ -182,6 +184,8 @@ def _video_info(url: str) -> dict | None:
         "duration": _fmt_time(duration),
         "thumbnail": str(data.get("thumbnail") or ""),
         "site": str(data.get("extractor_key") or data.get("extractor") or "视频网页"),
+        "has_subtitles": bool(subtitle_languages),
+        "subtitle_languages": subtitle_languages[:12],
     }
 
 
@@ -216,7 +220,118 @@ def _slug(text: str, fallback: str = "web_source") -> str:
     return (value[:72] or fallback).strip("-_")
 
 
-def _download_video(url: str, title: str) -> Path:
+def _language_preferences(language: str, detected: str = "") -> list[str]:
+    value = (language or "auto").lower()
+    if value == "auto":
+        choices = [detected, "zh-Hans", "zh-CN", "zh", "en", "en-US", "en-GB"]
+    elif value.startswith("zh"):
+        choices = [language, "zh-Hans", "zh-CN", "zh", "zh-Hant"]
+    elif value.startswith("en"):
+        choices = [language, "en", "en-US", "en-GB"]
+    else:
+        choices = [language, value.split("-", 1)[0]]
+    return list(dict.fromkeys(x for x in choices if x))
+
+
+def _pick_manual_subtitle(data: dict, language: str) -> str | None:
+    available = [str(key) for key in (data.get("subtitles") or {}) if key != "live_chat"]
+    if not available:
+        return None
+    lower = {key.lower(): key for key in available}
+    for preferred in _language_preferences(language, str(data.get("language") or "")):
+        if preferred.lower() in lower:
+            return lower[preferred.lower()]
+        base = preferred.lower().split("-", 1)[0]
+        match = next((key for key in available if key.lower().split("-", 1)[0] == base), None)
+        if match:
+            return match
+    return None
+
+
+def _download_manual_subtitle(url: str, folder: Path, stem: str, language: str) -> tuple[Path | None, str]:
+    """Download one human-provided subtitle track; automatic captions still use Whisper."""
+    from yt_dlp import YoutubeDL
+
+    probe = {"quiet": True, "no_warnings": True, "skip_download": True,
+             "noplaylist": True, "logger": _Quiet()}
+    with YoutubeDL(probe) as loader:
+        data = loader.extract_info(url, download=False)
+    subtitle_language = _pick_manual_subtitle(data or {}, language)
+    if not subtitle_language:
+        return None, ""
+    options = {
+        **probe,
+        "writesubtitles": True,
+        "writeautomaticsub": False,
+        "subtitleslangs": [subtitle_language],
+        "subtitlesformat": "vtt",
+        "outtmpl": str(folder / f"{stem}.%(ext)s"),
+        "overwrites": False,
+    }
+    with YoutubeDL(options) as loader:
+        loader.extract_info(url, download=True)
+    matches = sorted(folder.glob(f"{stem}.{subtitle_language}*.vtt"), key=lambda p: p.stat().st_mtime,
+                     reverse=True)
+    return (matches[0] if matches else None), subtitle_language
+
+
+_VTT_TIME = re.compile(
+    r"(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})\s+-->\s+"
+    r"(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})"
+)
+
+
+def _vtt_seconds(parts: tuple[str | None, ...]) -> float:
+    hours, minutes, seconds, millis = parts
+    return int(hours or 0) * 3600 + int(minutes or 0) * 60 + int(seconds or 0) + int(millis or 0) / 1000
+
+
+def subtitle_segments(path: Path) -> list[dict]:
+    """Turn WebVTT cues into sentence-sized transcript segments used by the normal pipeline."""
+    lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    cues: list[dict] = []
+    index = 0
+    while index < len(lines):
+        match = _VTT_TIME.search(lines[index])
+        if not match:
+            index += 1
+            continue
+        start = _vtt_seconds(match.groups()[:4])
+        end = _vtt_seconds(match.groups()[4:])
+        index += 1
+        text_lines = []
+        while index < len(lines) and lines[index].strip():
+            text_lines.append(lines[index].strip())
+            index += 1
+        text = " ".join(text_lines)
+        text = html.unescape(re.sub(r"<[^>]+>", "", text))
+        text = re.sub(r"\s+", " ", text).strip()
+        if text and (not cues or text != cues[-1]["text"]):
+            cues.append({"start": start, "end": end, "text": text})
+        index += 1
+
+    merged: list[dict] = []
+    current: dict | None = None
+    for cue in cues:
+        if current is None:
+            current = dict(cue)
+            continue
+        join = "" if re.search(r"[\u3400-\u9fff]$", current["text"]) and re.match(r"^[\u3400-\u9fff]", cue["text"]) else " "
+        current["text"] += join + cue["text"]
+        current["end"] = cue["end"]
+        if re.search(r"[。！？.!?][\"'”’）)]?$", current["text"]) or \
+                current["end"] - current["start"] >= 12 or len(current["text"]) >= 100:
+            merged.append(current)
+            current = None
+    if current:
+        merged.append(current)
+    return [{"id": i, "start": round(item["start"], 2), "end": round(item["end"], 2),
+             "text": item["text"], "conf": 1.0, "no_speech": 0.0, "suspect": ""}
+            for i, item in enumerate(merged)]
+
+
+def _download_video(url: str, title: str, *, language: str = "auto",
+                    prefer_subtitles: bool = True) -> tuple[Path, Path | None, str]:
     try:
         from yt_dlp import YoutubeDL
     except ImportError as exc:
@@ -228,7 +343,11 @@ def _download_video(url: str, title: str) -> Path:
     existing = next((p for p in folder.glob(f"{stem}.*") if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}), None)
     if existing:
         print(f"  · 使用已下载的视频：{existing.name}", flush=True)
-        return existing
+        subtitle = None
+        subtitle_language = ""
+        if prefer_subtitles:
+            subtitle, subtitle_language = _download_manual_subtitle(url, folder, stem, language)
+        return existing, subtitle, subtitle_language
 
     last_percent = -10
 
@@ -263,10 +382,14 @@ def _download_video(url: str, title: str) -> Path:
     video = next((p for p in candidates if p.is_file() and p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}), None)
     if video is None:
         raise ValueError("视频下载完成，但没有找到可处理的媒体文件")
-    return video.resolve()
+    subtitle = None
+    subtitle_language = ""
+    if prefer_subtitles:
+        subtitle, subtitle_language = _download_manual_subtitle(url, folder, stem, language)
+    return video.resolve(), subtitle, subtitle_language
 
 
-ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读的中文学习笔记。不要补充原文没有的事实。
+ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读的学习笔记。不要补充原文没有的事实。
 输出严格 JSON：
 {
   "title": "简短标题",
@@ -276,6 +399,7 @@ ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读�
   "quiz": [{"q": "自测题", "a": "答案"}]
 }
 要求：小节跟随文章脉络，通常 3-10 节；points 每节 2-6 条；没有 cautions/actions 就给空数组；不要编造。
+{language_instruction}
 
 网页标题：{title}
 网页地址：{url}
@@ -284,22 +408,27 @@ ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读�
 """
 
 
-def _article_prompt(title: str, url: str, text: str) -> str:
+def _article_prompt(title: str, url: str, text: str, note_language: str = "zh") -> str:
     # str.format would trip over the JSON braces in the template, so fill the slots by name.
-    return (ARTICLE_TASK.replace("{title}", title).replace("{url}", url).replace("{text}", text))
+    return (ARTICLE_TASK.replace("{title}", title).replace("{url}", url).replace("{text}", text)
+            .replace("{language_instruction}", prompts.output_language(note_language)))
 
 
-def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, force: bool) -> dict:
-    usage = UsageTracker(out / "usage.json", {"source_url": url, "source_type": "article", "output": str(out)})
+def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, force: bool,
+                   note_language: str = "zh") -> dict:
+    usage = UsageTracker(out / "usage.json", {"source_url": url, "source_type": "article",
+                                               "output": str(out), "note_language": note_language})
     try:
         if no_llm:
             paragraphs = [p.strip("# ") for p in text.split("\n\n") if len(p.strip("# ")) >= 20]
             chunks = [paragraphs[i:i + 4] for i in range(0, len(paragraphs), 4)][:10]
             data = {
                 "title": title,
-                "one_liner": "网页正文摘录（未调用 AI）",
+                "one_liner": ("Extracted page text (AI disabled)" if note_language == "en"
+                               else "网页正文摘录（未调用 AI）"),
                 "summary_points": paragraphs[:5],
-                "sections": [{"title": f"内容 {i + 1}", "points": part, "cautions": [], "actions": []}
+                "sections": [{"title": ((f"Content {i + 1}") if note_language == "en" else f"内容 {i + 1}"),
+                              "points": part, "cautions": [], "actions": []}
                              for i, part in enumerate(chunks)],
                 "quiz": [],
             }
@@ -310,11 +439,11 @@ def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, 
             data = llm.call_json(
                 cl, model,
                 [{"role": "system", "content": "你擅长忠实整理网页资料，只输出 JSON。"},
-                 {"role": "user", "content": _article_prompt(title, url, clipped)}],
+                 {"role": "user", "content": _article_prompt(title, url, clipped, note_language)}],
                 cache_dir=out / "cache" / "llm", force=force, usage=usage,
                 stage="article_summary", max_tokens=12000,
             )
-        notes = _normalize_article(data, title, url)
+        notes = _normalize_article(data, title, url, note_language)
         (out / "notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
         (out / "source.txt").write_text(text, encoding="utf-8")
         usage.finish("completed")
@@ -324,7 +453,8 @@ def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, 
         raise
 
 
-def _normalize_article(data: dict, fallback_title: str, url: str) -> dict:
+def _normalize_article(data: dict, fallback_title: str, url: str,
+                       note_language: str = "zh") -> dict:
     sections = []
     for raw in data.get("sections") or []:
         if not isinstance(raw, dict):
@@ -338,7 +468,7 @@ def _normalize_article(data: dict, fallback_title: str, url: str) -> dict:
         if not (points or cautions or actions):
             continue
         sections.append({
-            "title": str(raw.get("title") or "未命名小节"),
+            "title": str(raw.get("title") or ("Untitled section" if note_language == "en" else "未命名小节")),
             "start": 0.0, "end": 0.0,
             "points": points, "mistakes": cautions, "exercises": actions,
             "demos": [], "figure": {"time": 0.0, "caption": ""},
@@ -348,20 +478,23 @@ def _normalize_article(data: dict, fallback_title: str, url: str) -> dict:
     quiz = [{"q": str(q.get("q") or ""), "a": str(q.get("a") or ""), "flags": []}
             for q in data.get("quiz") or [] if isinstance(q, dict) and q.get("q")]
     return {
-        "source_type": "article", "source_url": url,
+        "source_type": "article", "source_url": url, "note_language": note_language,
         "title": str(data.get("title") or fallback_title),
         "one_liner": str(data.get("one_liner") or ""),
         "summary": "",
         "summary_points": [str(x) for x in data.get("summary_points") or [] if x],
         "sections": sections,
-        "chapters": [{"title": "文章脉络", "sections": list(range(len(sections)))}],
+        "chapters": [{"title": ("Article outline" if note_language == "en" else "文章脉络"),
+                      "sections": list(range(len(sections)))}],
         "homework": [], "practice": [], "quiz": quiz,
     }
 
 
 def _write_article_markdown(notes: dict, out: Path) -> None:
+    english = notes.get("note_language") == "en"
     lines = [f"# {notes['title']}", "", f"> {notes['one_liner']}", "",
-             f"来源：[{notes['source_url']}]({notes['source_url']})", "", "## 摘要", ""]
+             f"{'Source' if english else '来源'}：[{notes['source_url']}]({notes['source_url']})", "",
+             "## " + ("Summary" if english else "摘要"), ""]
     lines += [f"- {point}" for point in notes.get("summary_points") or []]
     for section in notes["sections"]:
         lines += ["", f"## {section['title']}", ""]
@@ -370,29 +503,41 @@ def _write_article_markdown(notes: dict, out: Path) -> None:
     if notes.get("quiz"):
         lines += ["", "## 自测题", ""]
         for i, q in enumerate(notes["quiz"], 1):
-            lines += [f"{i}. {q['q']}", f"   - 答案：{q['a']}"]
+            lines += [f"{i}. {q['q']}", f"   - {'Answer' if english else '答案'}：{q['a']}"]
     out.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
 
 
 def _write_article_html(notes: dict, out: Path) -> None:
     e = html.escape
+    english = notes.get("note_language") == "en"
     sections = []
     for section in notes["sections"]:
         items = "".join(f"<li>{e(item['text'])}</li>" for item in section["points"])
         cautions = "".join(f"<li>{e(item['text'])}</li>" for item in section["mistakes"])
         actions = "".join(f"<li>{e(item['text'])}</li>" for item in section["exercises"])
-        extra = (f"<h3>注意</h3><ul>{cautions}</ul>" if cautions else "") + (f"<h3>行动</h3><ul>{actions}</ul>" if actions else "")
+        extra = (f"<h3>{'Cautions' if english else '注意'}</h3><ul>{cautions}</ul>" if cautions else "") + (f"<h3>{'Actions' if english else '行动'}</h3><ul>{actions}</ul>" if actions else "")
         sections.append(f"<section><h2>{e(section['title'])}</h2><ul>{items}</ul>{extra}</section>")
     summary = "".join(f"<li>{e(x)}</li>" for x in notes.get("summary_points") or [])
-    document = f"""<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{e(notes['title'])}</title><style>body{{max-width:840px;margin:48px auto;padding:0 24px;font:17px/1.8 -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f}}h1{{font-size:36px;line-height:1.2}}h2{{margin-top:42px;border-bottom:1px solid #ddd;padding-bottom:8px}}blockquote{{color:#666}}a{{color:#5e4ee5}}li{{margin:.45em 0}}@media(prefers-color-scheme:dark){{body{{background:#1c1c1e;color:#f5f5f7}}h2{{border-color:#444}}blockquote{{color:#aaa}}}}</style><h1>{e(notes['title'])}</h1><blockquote>{e(notes['one_liner'])}</blockquote><p>来源：<a href=\"{e(notes['source_url'])}\">{e(notes['source_url'])}</a></p><section><h2>摘要</h2><ul>{summary}</ul></section>{''.join(sections)}</html>"""
+    document = f"""<!doctype html><html lang=\"{'en' if english else 'zh-CN'}\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{e(notes['title'])}</title><style>body{{max-width:840px;margin:48px auto;padding:0 24px;font:17px/1.8 -apple-system,BlinkMacSystemFont,sans-serif;color:#1d1d1f}}h1{{font-size:36px;line-height:1.2}}h2{{margin-top:42px;border-bottom:1px solid #ddd;padding-bottom:8px}}blockquote{{color:#666}}a{{color:#5e4ee5}}li{{margin:.45em 0}}@media(prefers-color-scheme:dark){{body{{background:#1c1c1e;color:#f5f5f7}}h2{{border-color:#444}}blockquote{{color:#aaa}}}}</style><h1>{e(notes['title'])}</h1><blockquote>{e(notes['one_liner'])}</blockquote><p>{'Source' if english else '来源'}：<a href=\"{e(notes['source_url'])}\">{e(notes['source_url'])}</a></p><section><h2>{'Summary' if english else '摘要'}</h2><ul>{summary}</ul></section>{''.join(sections)}</html>"""
     out.write_text(document, encoding="utf-8")
 
 
 def _forward_video(url: str, info: dict, out: Path, args) -> int:
     print("◆ 下载课程视频", flush=True)
-    video = _download_video(url, info["title"])
+    video, subtitle, subtitle_language = _download_video(
+        url, info["title"], language=args.lang, prefer_subtitles=args.prefer_subtitles)
     command = [sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", args.format,
-               "--model", args.model, "--lang", args.lang, "--backend", args.backend]
+               "--model", args.model, "--lang", args.lang, "--note-lang", args.note_lang,
+               "--backend", args.backend, "--profile", args.profile]
+    if subtitle:
+        transcript_path = out / "cache" / "web_subtitles.json"
+        transcript_path.parent.mkdir(parents=True, exist_ok=True)
+        transcript_path.write_text(json.dumps(subtitle_segments(subtitle), ensure_ascii=False, indent=2),
+                                   encoding="utf-8")
+        command += ["--transcript-json", str(transcript_path)]
+        print(f"  · 使用网页人工字幕：{subtitle_language}", flush=True)
+    else:
+        print("  · 没有合适的人工字幕，将使用 Whisper 识别语音", flush=True)
     for enabled, flag in (
         (args.no_vision, "--no-vision"), (args.no_scenes, "--no-scenes"),
         (args.no_llm, "--no-llm"), (args.force, "--force"),
@@ -420,12 +565,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--out", type=Path, required=True)
     parser.add_argument("-f", "--format", choices=["md", "html"], default="md")
     parser.add_argument("--model", default="turbo")
-    parser.add_argument("--lang", default="zh")
+    parser.add_argument("--lang", default="auto")
+    parser.add_argument("--note-lang", default="zh", choices=["zh", "en"])
     parser.add_argument("--backend", default="auto")
+    parser.add_argument("--profile", default="auto")
     for flag in ("no-vision", "no-scenes", "no-llm", "force", "reanalyze", "revisualize",
                  "no-review", "strict-review", "no-proofread", "mindmap"):
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--cue-library")
+    parser.add_argument("--prefer-subtitles", action="store_true")
     args = parser.parse_args(argv)
     try:
         return _run(args)
@@ -450,7 +598,8 @@ def _run(args) -> int:
     final_url, title, text = _fetch_html(url)
     print(f"▶ 2/4 提取正文（{len(text)} 字）", flush=True)
     print("▶ 3/4 整理笔记", flush=True)
-    notes = _article_notes(final_url, title, text, out, no_llm=args.no_llm, force=args.force)
+    notes = _article_notes(final_url, title, text, out, no_llm=args.no_llm, force=args.force,
+                           note_language=args.note_lang)
     print("▶ 4/4 生成笔记文件", flush=True)
     if args.format == "html":
         _write_article_html(notes, out / "notes.html")

@@ -118,7 +118,9 @@
                   <label class="setting-row" for="out"><span>保存位置</span><span class="field-with-button"><input id="out" name="out" type="text" autocomplete="off" placeholder="默认放在视频旁边"><button id="pick-out" class="button desktop-only" type="button">选择…</button></span></label>
                   <label class="setting-row" for="model"><span>转写精度</span><select id="model" name="model"><option value="turbo" selected>标准（推荐）</option><option value="small">较快</option><option value="medium">中等</option><option value="large-v3">最准，最慢</option></select></label>
                   <label class="setting-row" for="backend"><span>转写引擎</span><select id="backend" name="backend"><option value="auto" selected>自动</option><option value="mlx">MLX（Apple 芯片）</option><option value="faster">Faster Whisper</option></select></label>
-                  <label class="setting-row" for="lang"><span>课程语言</span><input id="lang" class="short" type="text" value="zh"></label>
+                  <label class="setting-row" for="lang"><span>课程语言<small>中英混讲建议自动识别</small></span><select id="lang"><option value="auto" selected>自动识别（推荐）</option><option value="zh">中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option></select></label>
+                  <label class="setting-row" for="note-lang"><span>笔记语言<small>决定标题、正文和自测题的语言</small></span><select id="note-lang"><option value="zh" selected>中文（默认）</option><option value="en">English</option></select></label>
+                  <label class="setting-row" for="prefer-subtitles"><span>优先使用网页人工字幕<small>网址视频有字幕时跳过 Whisper</small></span><input id="prefer-subtitles" class="switch" type="checkbox" checked></label>
                   <label class="setting-row" for="proofread"><span>校对专业术语</span><input id="proofread" class="switch" type="checkbox" checked></label>
                 </section>
                 <section>

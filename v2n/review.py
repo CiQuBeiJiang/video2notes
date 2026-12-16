@@ -29,6 +29,7 @@ TASK = """任务：你是审稿人。下面是根据上面转写稿写成的笔�
 - misheard：问题看起来来自转写错误（依据句带 `?` 或有明显同音错字），而不是老师讲错。
 课后练习和自测题也要核对：加了老师没说过的次数、时长、方法，也算 unsupported。
 另外列出这段课里老师明确强调、但笔记完全漏掉的重要内容（最多 3 条）。
+{language_instruction}
 
 原则：拿不准就不要报；不要挑措辞、风格的毛病；没有问题就返回空数组。
 输出：
@@ -43,7 +44,7 @@ TASK = """任务：你是审稿人。下面是根据上面转写稿写成的笔�
 
 def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
            cache_dir: Path | None = None, force: bool = False,
-           usage: UsageTracker | None = None) -> dict:
+           usage: UsageTracker | None = None, note_language: str = "zh") -> dict:
     report = {"model": model, "issues": [], "added": 0}
     parts = prompts.chunks(segs)
     for i, part in enumerate(parts, 1):
@@ -76,7 +77,8 @@ def review(notes: dict, segs: list[dict], prof: dict, *, cl, model: str,
         if not rows:
             continue
         task = TASK.format(label=prof["label"], focus=prof.get("review_focus", "专业说法是否正确"),
-                           items="\n".join(rows))
+                           items="\n".join(rows),
+                           language_instruction=prompts.output_language(note_language))
         # A section that runs past this chunk: append the rest of its transcript after the shared
         # prefix (so the cache still hits) instead of flagging its later items as unsupported.
         extra = [x for x in segs if hi < x["start"] <= reach]

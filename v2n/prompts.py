@@ -7,6 +7,14 @@ both use the same model. Keep everything task-specific *after* the transcript bl
 from __future__ import annotations
 
 
+def output_language(code: str) -> str:
+    """Prompt fragment shared by every stage that writes reader-facing note text."""
+    if code == "en":
+        return ("Write every reader-facing text field in natural English, including titles, captions, "
+                "summaries, exercises and quiz answers. Keep technical terminology precise.")
+    return "所有面向读者的文字字段都用简体中文，表达自然，专业术语准确。"
+
+
 def system(prof: dict) -> str:
     return (f"你是一位{prof['role']}。你会收到一节{prof['label']}录像的转写稿，每行格式为 "
             "`#句号 [开始-结束秒] 文本`；行首带 `?` 的句子转写可能有误（低置信度、疑似音乐或幻觉）。"

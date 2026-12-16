@@ -44,13 +44,14 @@ TASK = """任务：把上面这段转写整理成小节，每条内容都要注�
 - demos：{demo_hint}；没有就空数组。
 - figure：每节选 1 个{figure_hint}，优先选在镜头切换点附近。
 - 只写老师说过的内容：不要替老师补充要求、原因、纠正方法或练习细节（例如老师只说「从低音往上走」，就不要加「保持气流均匀」）。
-- 用简体中文，去掉口头禅，忠于老师原意。"""
+- {language_instruction}
+- 去掉口头禅，忠于老师原意。"""
 
 
 def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, *,
             cl, model: str, visual_cues: list[dict] | None = None,
             cache_dir: Path | None = None, force: bool = False,
-            usage: UsageTracker | None = None) -> dict:
+            usage: UsageTracker | None = None, note_language: str = "zh") -> dict:
     parts = prompts.chunks(segs)
     sections, summaries, title = [], [], ""
     for i, part in enumerate(parts, 1):
@@ -64,9 +65,13 @@ def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, 
                        f"短于 3 分钟的内容并入相邻小节）。")
         ctx = (f"视频总时长 {duration:.0f} 秒（{fmt_ts(duration)}）。"
                + (f"这是第 {i}/{len(parts)} 段，覆盖 {lo:.0f}-{hi:.0f} 秒，只整理这一段。" if len(parts) > 1 else ""))
+        audio_demos = bool(prof.get("media", {}).get("audio_demos"))
+        demo_hint = (prof.get("demo_hint", "值得反复看/听的示范片段") if audio_demos else
+                     "必须为空数组；这类讲解课通过时间戳和关键画面回看，不单独截取音频")
         task = TASK.format(ctx=ctx, scenes=sc or "无", cues=cue_text, granularity=granularity,
-                           demo_hint=prof.get("demo_hint", "值得反复看/听的示范片段"),
+                           demo_hint=demo_hint,
                            figure_hint=prof.get("figure_hint", "最有代表性的画面"),
+                           language_instruction=prompts.output_language(note_language),
                            **prof["sections"])
         print(f"  · 调用 {model} 提取（{i}/{len(parts)}）…")
         data = llm.call_json(cl, model, prompts.messages(prof, part, task), cache_dir=cache_dir,
@@ -76,7 +81,11 @@ def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, 
         if data.get("summary"):
             summaries.append(data["summary"])
         sections.extend(data.get("sections") or [])
-    return normalize({"title": title, "summary": " ".join(summaries), "sections": sections}, duration)
+    notes = normalize({"title": title, "summary": " ".join(summaries), "sections": sections}, duration)
+    if not prof.get("media", {}).get("audio_demos"):
+        for section in notes["sections"]:
+            section["demos"] = []
+    return notes
 
 
 def _items(raw) -> list[dict]:

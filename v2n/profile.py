@@ -7,8 +7,38 @@ from pathlib import Path
 PROFILE_DIR = Path(__file__).with_name("profiles")
 USER_DIR = Path(__file__).resolve().parent.parent / "user_data"
 
+VOCAL_TERMS = (
+    "声乐", "唱歌", "歌唱", "发声", "声带", "共鸣", "喉位", "音阶", "练声",
+    "气息支撑", "软腭", "母音", "换声区",
+    "voice lesson", "singing", "singer", "vocal", "chest voice", "head voice",
+    "breath support", "diaphragmatic breath", "resonance",
+)
+MACHINE_LEARNING_TERMS = (
+    "机器学习", "线性回归", "逻辑回归", "梯度下降", "神经网络", "训练集", "损失函数",
+    "machine learning", "linear regression", "logistic regression", "gradient descent",
+    "neural network", "training set", "loss function", "least squares", "hyperplane",
+    "classification", "clustering", "supervised learning", "unsupervised learning",
+)
 
-def load(name: str = "vocal") -> dict:
+
+def detect(source_name: str, segs: list[dict] | None = None) -> str:
+    """Infer a lightweight internal profile; this is not exposed as a user-facing category."""
+    title = source_name.lower()
+    transcript = " ".join(str(s.get("text") or "") for s in (segs or [])).lower()
+
+    def score(terms: tuple[str, ...]) -> int:
+        return sum(4 * title.count(term) + transcript.count(term) for term in terms)
+
+    vocal = score(VOCAL_TERMS)
+    machine_learning = score(MACHINE_LEARNING_TERMS)
+    if vocal >= 2 and vocal > machine_learning:
+        return "vocal"
+    if machine_learning >= 2 and machine_learning > vocal:
+        return "machine_learning"
+    return "general"
+
+
+def load(name: str = "general") -> dict:
     path = Path(name) if name.endswith(".json") else PROFILE_DIR / f"{name}.json"
     if not path.exists():
         raise SystemExit(f"找不到 profile：{path}")
@@ -16,6 +46,7 @@ def load(name: str = "vocal") -> dict:
     prof.setdefault("glossary", [])
     prof.setdefault("known_fixes", {})
     prof.setdefault("sections", {"points": "核心知识点", "mistakes": "常见错误", "exercises": "练习"})
+    prof.setdefault("media", {"audio_demos": False})
     return prof
 
 

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
+from v2n import analyze, profile
 from v2n.llm import call
 
 
@@ -24,6 +26,20 @@ class AnalyzeTests(unittest.TestCase):
         result = call(client, "test-model", [{"role": "user", "content": "test prompt"}])
         self.assertEqual(result, {"sections": []})
         self.assertEqual(completions.calls, 2)
+
+    def test_text_focused_profile_drops_requested_audio_clips(self):
+        returned = {"title": "Regression", "summary": "", "sections": [{
+            "title": "Least squares", "start": 0, "end": 20,
+            "points": [], "mistakes": [], "exercises": [],
+            "demos": [{"start": 2, "end": 8, "desc": "Formula walkthrough"}],
+            "figure": {"time": 5, "caption": "Equation"},
+        }]}
+        segs = [{"id": 0, "start": 0, "end": 20, "text": "linear regression", "suspect": False}]
+        with mock.patch("v2n.analyze.llm.call_json", return_value=returned) as invoke:
+            notes = analyze.extract(segs, profile.load("machine_learning"), [], 20,
+                                    cl=object(), model="fake")
+        self.assertEqual(notes["sections"][0]["demos"], [])
+        self.assertIn("必须为空数组", invoke.call_args.args[2][-1]["content"])
 
 
 if __name__ == "__main__":

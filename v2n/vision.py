@@ -13,8 +13,8 @@ if TYPE_CHECKING:
     from .usage import UsageTracker
 
 
-SYSTEM = """你是声乐课程笔记的视觉编辑。请从候选截图中选择最适合放进笔记的一张：
-优先选择与本节主题相关、人物口型/手势/站姿清楚、没有明显模糊或闭眼的画面。
+SYSTEM = """你是课程笔记的视觉编辑。请从候选截图中选择最适合放进笔记的一张：
+优先选择与本节主题相关、能帮助理解的课件、图表、公式、代码或现场示范；避开明显模糊、过渡动画和无关画面。
 caption 只能描述截图中确实可见的内容，不要根据课程文字虚构动作。只输出 JSON。"""
 
 
@@ -68,7 +68,8 @@ def _parse_json(text: str) -> dict:
 
 
 def _choose(client, model: str, section: dict, frames: list[tuple[float, Path]], cues: list[dict],
-            usage: UsageTracker | None = None, section_index: int | None = None) -> dict:
+            usage: UsageTracker | None = None, section_index: int | None = None,
+            note_language: str = "zh") -> dict:
     points = "；".join(p["text"] if isinstance(p, dict) else str(p)
                       for p in section.get("points", [])[:4]) or "无"
     cue_text = "；".join(f"{media.fmt_ts(c['time'])}「{c['text']}」" for c in cues) or "无"
@@ -76,7 +77,9 @@ def _choose(client, model: str, section: dict, frames: list[tuple[float, Path]],
         "type": "text",
         "text": (f"小节：{section.get('title', '')}\n核心内容：{points}\n视觉提示语：{cue_text}\n"
                  f"共有 {len(frames)} 张候选图。请返回："
-                 '{"choice": 候选图编号, "caption": "一句简洁、客观的中文画面说明"}'),
+                 + ('{"choice": candidate number, "caption": "one concise, objective English caption"}'
+                    if note_language == "en" else
+                    '{"choice": 候选图编号, "caption": "一句简洁、客观的中文画面说明"}')),
     }]
     for i, (timestamp, path) in enumerate(frames, 1):
         content.extend([
@@ -116,7 +119,7 @@ def _choose(client, model: str, section: dict, frames: list[tuple[float, Path]],
 def analyze_sections(video: Path, notes: dict, cuts: list[float], cache_dir: Path,
                      visual_cues: list[dict] | None = None,
                      only_sections: set[int] | None = None,
-                     usage: UsageTracker | None = None) -> list[dict]:
+                     usage: UsageTracker | None = None, note_language: str = "zh") -> list[dict]:
     """Analyze candidate frames for every section. Failed sections keep their original figure."""
     from openai import OpenAI
 
@@ -141,7 +144,8 @@ def analyze_sections(video: Path, notes: dict, cuts: list[float], cache_dir: Pat
                 media.grab_frame(video, timestamp, path, width=768)
                 frames.append((timestamp, path))
             print(f"  · {model} 看图选帧（{section_index + 1}/{len(notes['sections'])}）…")
-            data = _choose(client, model, section, frames, section_cues, usage, section_index)
+            data = _choose(client, model, section, frames, section_cues, usage, section_index,
+                           note_language)
             choice = int(data.get("choice", 0))
             if not 1 <= choice <= len(frames):
                 raise ValueError(f"无效候选图编号：{choice}")

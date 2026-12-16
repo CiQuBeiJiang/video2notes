@@ -178,6 +178,7 @@ def lesson_detail(index: int) -> dict:
     return {
         **info,
         "summary": str(notes.get("summary") or ""),
+        "note_language": str(notes.get("note_language") or "zh"),
         "source_type": str(notes.get("source_type") or "video"),
         "source_url": str(notes.get("source_url") or ""),
         "summary_points": [str(x) for x in notes.get("summary_points") or []],
@@ -420,7 +421,10 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     if fmt not in {"html", "md"}:
         raise ValueError("输出格式必须是 html 或 md")
     model = str(payload.get("model") or "turbo").strip()
-    language = str(payload.get("lang") or "zh").strip()
+    language = str(payload.get("lang") or "auto").strip()
+    note_language = str(payload.get("note_lang") or "zh").strip()
+    if note_language not in {"zh", "en"}:
+        raise ValueError("笔记语言必须是中文或英文")
     backend = str(payload.get("backend") or "auto")
     if backend not in {"auto", "mlx", "faster"}:
         raise ValueError("无效的转写后端")
@@ -428,12 +432,14 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     if source_url:
         command = [
             sys.executable, "-m", "v2n.url_source", source_url, "-o", str(out), "-f", fmt,
-            "--model", model, "--lang", language, "--backend", backend,
+            "--model", model, "--lang", language, "--note-lang", note_language,
+            "--backend", backend, "--profile", "auto",
         ]
     else:
         command = [
             sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", fmt,
-            "--model", model, "--lang", language, "--backend", backend,
+            "--model", model, "--lang", language, "--note-lang", note_language,
+            "--backend", backend, "--profile", "auto",
         ]
     flags = {
         "no_vision": "--no-vision",
@@ -450,6 +456,8 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     for key, flag in flags.items():
         if payload.get(key):
             command.append(flag)
+    if source_url and payload.get("prefer_subtitles", True):
+        command.append("--prefer-subtitles")
     cue_library = str(payload.get("cue_library") or "").strip()
     if cue_library:
         cue_path = Path(cue_library).expanduser().resolve()

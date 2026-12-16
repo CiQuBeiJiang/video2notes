@@ -117,7 +117,8 @@ async function inspectSource() {
     $("selected-meta").hidden = false;
     $("video-name").textContent = info.title;
     $("video-duration").textContent = info.kind === "video"
-      ? (info.duration || "在线视频") : "网页文章 · " + number(info.characters) + " 字";
+      ? (info.duration || "在线视频") + (info.has_subtitles ? " · 有人工字幕" : " · 需语音识别")
+      : "网页文章 · " + number(info.characters) + " 字";
     $("run-filename").textContent = info.title;
     $("source-card-title").textContent = info.title;
     $("source-card-site").textContent = info.site || (info.kind === "video" ? "公开视频" : "网页文章");
@@ -392,6 +393,8 @@ function payloadFromForm() {
     model: $("model").value,
     backend: $("backend").value,
     lang: $("lang").value,
+    note_lang: $("note-lang").value,
+    prefer_subtitles: $("prefer-subtitles").checked,
     no_vision: !$("vision").checked,
     no_scenes: !$("scenes").checked,
     no_review: !$("review").checked,
@@ -630,8 +633,11 @@ function renderLesson(lesson) {
   $("lesson-video-message").textContent = lesson.video_available ? "" : "没有找到这节课的原视频。";
   const video = $("lesson-video");
   if (lesson.video_available) {
+    video.pause();
     video.src = "/api/lesson/" + selectedLesson + "/video";
     if (lesson.thumbnail) video.poster = assetUrl(selectedLesson, lesson.thumbnail);
+    else video.removeAttribute("poster");
+    video.load();
   } else {
     video.removeAttribute("src");
     video.removeAttribute("poster");

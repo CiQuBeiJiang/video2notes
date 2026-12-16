@@ -1,15 +1,15 @@
 {
   "direct_reference": {
     "weight": 4,
-    "phrases": ["如图", "看图", "参考图片", "参考这张图", "图上", "屏幕上", "画面里"]
+    "phrases": ["如图", "看图", "参考图片", "参考这张图", "图上", "屏幕上", "画面里", "as you can see", "in this diagram", "on this slide", "on the screen", "shown here"]
   },
   "attention": {
     "weight": 3,
-    "phrases": ["看这里", "看这边", "大家看", "你看我", "注意看", "看一下我的", "观察一下", "对比一下"]
+    "phrases": ["看这里", "看这边", "大家看", "你看我", "注意看", "看一下我的", "观察一下", "对比一下", "look here", "notice that", "take a look", "compare these"]
   },
   "demonstration": {
     "weight": 3,
-    "phrases": ["我示范", "示范一下", "做给你看", "跟着我", "照着我", "模仿一下", "对照一下", "正确的是", "错误的是"]
+    "phrases": ["我示范", "示范一下", "做给你看", "跟着我", "照着我", "模仿一下", "对照一下", "正确的是", "错误的是", "let me demonstrate", "for example", "here is an example"]
   },
   "body_and_form": {
     "weight": 2,

@@ -44,7 +44,9 @@ def main() -> int:
     ap.add_argument("-o", "--out", type=Path, help="输出目录，默认 <视频名>_notes/")
     ap.add_argument("--model", default="turbo",
                     help="Whisper 模型：tiny/small/medium/large-v3/turbo（默认 turbo），或 HF 仓库名")
-    ap.add_argument("--lang", default="zh", help="语言，默认 zh")
+    ap.add_argument("--lang", default="auto", help="语言：auto/zh/en 等，默认自动识别")
+    ap.add_argument("--note-lang", default="zh", choices=["zh", "en"],
+                    help="笔记语言：zh（默认）或 en")
     ap.add_argument("--backend", default="auto", choices=["auto", "mlx", "faster"])
     ap.add_argument("-f", "--format", default="md", choices=["md", "html"],
                     help="输出格式：md（默认）或 html（示范音频可直接播放）")
@@ -54,7 +56,8 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="忽略缓存，全部重算")
     ap.add_argument("--reanalyze", action="store_true",
                     help="重做所有文字 LLM 步骤：校对、提取、整理、审核（保留转写缓存）")
-    ap.add_argument("--profile", default="vocal", help="课程类型 profile（默认 vocal），或 profile JSON 路径")
+    ap.add_argument("--profile", default="auto",
+                    help="课程内容侧重：auto（默认自动判断），或 profile 名称/JSON 路径")
     ap.add_argument("--no-proofread", action="store_true", help="跳过模型术语校对（仍做本地词表替换）")
     ap.add_argument("--no-review", action="store_true", help="跳过审核")
     ap.add_argument("--strict-review", action="store_true",
@@ -62,17 +65,18 @@ def main() -> int:
     ap.add_argument("--mindmap", action="store_true", help="在笔记里加思维导图（Mermaid）")
     ap.add_argument("--revisualize", action="store_true", help="只重做视觉选帧（保留转写和课程分析缓存）")
     ap.add_argument("--cue-library", type=Path, help="自定义视觉提示词库 JSON")
+    ap.add_argument("--transcript-json", type=Path, help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     load_dotenv(Path(__file__).resolve().parent / ".env")
     load_dotenv()  # also a .env in the current folder
     media.check_ffmpeg()
-    prof = profile.load(args.profile)
-
     video = args.video.expanduser().resolve()
     if not video.exists():
         print(f"找不到视频：{video}", file=sys.stderr)
         return 1
+    profile_name = profile.detect(video.name) if args.profile == "auto" else args.profile
+    prof = profile.load(profile_name)
     out = (args.out or video.with_name(f"{video.stem}_notes")).expanduser().resolve()
     cache = out / "cache"
     frames_dir, audio_dir = out / "assets" / "frames", out / "assets" / "audio"
@@ -84,6 +88,7 @@ def main() -> int:
         "format": args.format,
         "whisper_model": args.model,
         "language": args.lang,
+        "note_language": args.note_lang,
         "backend": args.backend,
         "options": {
             "no_llm": args.no_llm,
@@ -96,6 +101,7 @@ def main() -> int:
             "no_proofread": args.no_proofread,
             "no_review": args.no_review,
             "mindmap": args.mindmap,
+            "transcript_source": "web_subtitles" if args.transcript_json else "whisper",
         },
     })
     t0 = time.time()
@@ -116,8 +122,25 @@ def main() -> int:
                                      prompt=profile.whisper_prompt(prof))
         wav.unlink(missing_ok=True)
         return segs
-    segs = load_or(cache / "transcript.json", args.force, _transcribe, usage, "transcription")
+    if args.transcript_json:
+        transcript_path = args.transcript_json.expanduser().resolve()
+        if not transcript_path.is_file():
+            print(f"找不到网页字幕：{transcript_path}", file=sys.stderr)
+            usage.finish("failed")
+            return 1
+        segs = json.loads(transcript_path.read_text(encoding="utf-8"))
+        (cache / "transcript.json").write_text(json.dumps(segs, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"  · 使用网页人工字幕（{len(segs)} 句），跳过 Whisper")
+    else:
+        segs = load_or(cache / "transcript.json", args.force, _transcribe, usage, "transcription")
     segs = transcribe.mark_suspects(segs)
+    if args.profile == "auto":
+        detected = profile.detect(video.name, segs)
+        if detected != prof["name"]:
+            prof = profile.load(detected)
+        labels = {"vocal": "声音与动作", "machine_learning": "文字、公式与画面", "general": "文字与画面"}
+        print(f"  · 自动采用{labels.get(prof['name'], '通用')}侧重")
+        usage.run["metadata"]["detected_profile"] = prof["name"]
     n_suspect = sum(1 for s in segs if s["suspect"])
     print(f"  · {len(segs)} 句，其中 {n_suspect} 句转写可疑")
 
@@ -147,7 +170,8 @@ def main() -> int:
     step("4/9 提取小节与要点")
     if use_llm:
         notes = analyze.extract(segs, prof, cuts, dur, cl=cl, model=model, visual_cues=cue_hits,
-                                cache_dir=llm_cache, force=redo, usage=usage)
+                                cache_dir=llm_cache, force=redo, usage=usage,
+                                note_language=args.note_lang)
     else:
         notes = analyze.fallback(segs, dur)
     analyze.assign_ids(notes)
@@ -166,7 +190,7 @@ def main() -> int:
                 args.force or args.revisualize,
                 lambda: vision.analyze_sections(
                     video, notes, cuts, cache / "vision_frames", visual_cues=cue_hits,
-                    usage=usage),
+                    usage=usage, note_language=args.note_lang),
                 usage, "vision",
             )
             vision.apply_results(notes, selections)
@@ -176,7 +200,8 @@ def main() -> int:
 
     step("6/9 整理结构（合并小节、分章、去重、摘要、复习）")
     if use_llm:
-        organize.organize(notes, prof, cl=cl, model=model, cache_dir=llm_cache, force=redo, usage=usage)
+        organize.organize(notes, prof, cl=cl, model=model, cache_dir=llm_cache, force=redo,
+                          usage=usage, note_language=args.note_lang)
     else:
         organize.default_structure(notes)
     print(f"  · {len(notes['sections'])} 个小节，{len(notes['chapters'])} 章")
@@ -186,7 +211,7 @@ def main() -> int:
     if use_llm and not args.no_review:
         review_model = llm.pick_review_model(cl, model, strict=args.strict_review)
         rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
-                           force=redo, usage=usage)
+                           force=redo, usage=usage, note_language=args.note_lang)
         quality["review"] = rv
         print(f"  · 标记 {len(rv['issues'])} 条，补充 {rv['added']} 条（审核模型：{review_model}）")
     else:
@@ -199,6 +224,8 @@ def main() -> int:
     print(f"  · {ev['items']} 条内容：无依据 {ev['no_evidence']}，对不上 {ev['weak_evidence']}，"
           f"依据可疑 {ev['low_confidence']}")
     notes["quality"] = quality
+    notes["note_language"] = args.note_lang
+    notes["content_profile"] = prof["name"]
 
     step("9/9 截取关键帧、示范音频并生成笔记")
     for i, s in enumerate(notes["sections"], 1):

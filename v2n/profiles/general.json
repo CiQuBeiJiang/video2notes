@@ -1,0 +1,19 @@
+{
+  "name": "general",
+  "label": "课程",
+  "whisper_prompt": "以下是一节课程录音，请准确识别教师讲解、专业术语、数字和英文缩写。",
+  "role": "专业的课程笔记整理助手",
+  "glossary": [],
+  "known_fixes": {},
+  "sections": {
+    "points": "核心知识点",
+    "mistakes": "易错与限制",
+    "exercises": "例题与练习"
+  },
+  "demo_hint": "标出值得反复听看的例题、推导、实验、操作或正误对比，每段 3-60 秒",
+  "figure_hint": "最能帮助理解本节内容的课件、图表、公式、代码或现场示范画面",
+  "review_focus": "定义、因果关系、公式、数字、步骤和适用条件是否准确",
+  "media": {
+    "audio_demos": false
+  }
+}

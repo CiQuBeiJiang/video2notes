@@ -20,7 +20,7 @@ class WebAppTests(unittest.TestCase):
             out = root / "notes"
             command, actual_out, fmt = build_command({
                 "video": str(video), "out": str(out), "format": "html",
-                "model": "small", "backend": "auto", "lang": "zh",
+                "model": "small", "backend": "auto", "lang": "zh", "note_lang": "en",
                 "no_vision": True, "reanalyze": True,
             })
             self.assertEqual(actual_out, out.resolve())
@@ -28,6 +28,9 @@ class WebAppTests(unittest.TestCase):
             self.assertIn("--no-vision", command)
             self.assertIn("--reanalyze", command)
             self.assertIn("small", command)
+            self.assertIn("--note-lang", command)
+            self.assertEqual(command[command.index("--note-lang") + 1], "en")
+            self.assertEqual(command[command.index("--profile") + 1], "auto")
 
     def test_build_command_accepts_public_url(self):
         with mock.patch("v2n.url_source.validate_public_url", return_value="https://example.com/course"):
@@ -38,6 +41,8 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(fmt, "md")
         self.assertIn("v2n.url_source", command)
         self.assertIn("https://example.com/course", command)
+        self.assertIn("--prefer-subtitles", command)
+        self.assertEqual(command[command.index("--note-lang") + 1], "zh")
         self.assertTrue(out.name.endswith("_notes"))
 
     def test_build_command_requires_a_source(self):

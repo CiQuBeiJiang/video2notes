@@ -36,15 +36,16 @@ def transcribe(wav: Path, model: str = "turbo", language: str = "zh",
     Whisper only applies it to the first 30 s window when condition_on_previous_text is off,
     which is why proofread.py corrects terms afterwards."""
     backend = _pick_backend(backend)
+    language_code = None if not language or language.lower() == "auto" else language
     if prompt is None:
-        prompt = PROMPT_ZH if language.startswith("zh") else None
-    print(f"  · 转写后端: {backend}, 模型: {model}")
+        prompt = PROMPT_ZH if language_code and language_code.startswith("zh") else None
+    print(f"  · 转写后端: {backend}, 模型: {model}, 语言: {language_code or '自动识别'}")
 
     if backend == "mlx":
         import mlx_whisper
         repo = MLX_MODELS.get(model, model)
         res = mlx_whisper.transcribe(
-            str(wav), path_or_hf_repo=repo, language=language,
+            str(wav), path_or_hf_repo=repo, language=language_code,
             initial_prompt=prompt, condition_on_previous_text=False,
             word_timestamps=True, verbose=False,  # shows a progress bar
             hallucination_silence_threshold=2.0,  # skip text invented over long silences/music
@@ -57,7 +58,7 @@ def transcribe(wav: Path, model: str = "turbo", language: str = "zh",
             raise SystemExit("未安装转写后端：pip install mlx-whisper（Apple Silicon）或 faster-whisper") from e
         fw_model = "large-v3-turbo" if model == "turbo" else model
         wm = WhisperModel(fw_model, device="auto", compute_type="int8")
-        it, _ = wm.transcribe(str(wav), language=language, initial_prompt=prompt,
+        it, _ = wm.transcribe(str(wav), language=language_code, initial_prompt=prompt,
                               vad_filter=True, condition_on_previous_text=False,
                               word_timestamps=True)
         segs = [{"start": s.start, "end": s.end, "text": s.text,

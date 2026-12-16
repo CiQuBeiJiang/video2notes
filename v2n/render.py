@@ -20,7 +20,14 @@ BG, CARD, TEXT, MUTED, ACCENT, WARN, FLAG = ("#0e0e0f", "#1c1c1e", "#ececec", "#
 CN_NUM = "一二三四五六七八九十"
 
 
+def _english(notes: dict) -> bool:
+    return notes.get("note_language") == "en"
+
+
 def _labels(notes: dict, prof: dict | None) -> dict:
+    if _english(notes):
+        return {"points": "Key concepts", "mistakes": "⚠ Common mistakes",
+                "exercises": "🎯 Practice"}
     sec = (prof or {}).get("sections", {})
     return {"points": sec.get("points", "核心知识点"),
             "mistakes": "⚠ " + sec.get("mistakes", "易错"),
@@ -28,12 +35,14 @@ def _labels(notes: dict, prof: dict | None) -> dict:
 
 
 def _chapters(notes: dict) -> list[dict]:
-    chs = notes.get("chapters") or [{"title": "课程内容", "sections": list(range(len(notes["sections"])))}]
+    english = _english(notes)
+    chs = notes.get("chapters") or [{"title": "Course content" if english else "课程内容",
+                                      "sections": list(range(len(notes["sections"])))}]
     out = []
     for ci, ch in enumerate(chs, 1):
         title = ch["title"]
         if not re.match(r"^[一二三四五六七八九十\d]+[、.．]", title):
-            title = f"{CN_NUM[ci - 1] if ci <= 10 else ci}、{title}"
+            title = f"{ci}. {title}" if english else f"{CN_NUM[ci - 1] if ci <= 10 else ci}、{title}"
         secs = [notes["sections"][k] for k in ch["sections"] if 0 <= k < len(notes["sections"])]
         for si, s in enumerate(secs, 1):
             s["label"] = f"{ci}.{si} {s['title']}"
@@ -43,8 +52,8 @@ def _chapters(notes: dict) -> list[dict]:
     return out
 
 
-def _range(s: dict) -> str:
-    return f"原视频 {fmt_ts(s['start'])}–{fmt_ts(s['end'])}"
+def _range(s: dict, english: bool = False) -> str:
+    return f"{'Source video' if english else '原视频'} {fmt_ts(s['start'])}–{fmt_ts(s['end'])}"
 
 
 def _ptext(p) -> str:
@@ -88,8 +97,26 @@ def _quality(notes: dict) -> list[str]:
     ev = q.get("evidence", {})
     items = ev.get("items", 0)
     backed = items - ev.get("no_evidence", 0)
+    if _english(notes):
+        out = [f"{items} note items; {backed} have transcript evidence"
+               + (f" ({backed / items:.0%})" if items else ""),
+               f"Evidence mismatch: {ev.get('weak_evidence', 0)}; low-confidence source: {ev.get('low_confidence', 0)}"]
+        if ev.get("cross_language_skipped"):
+            out.append(f"{ev['cross_language_skipped']} cross-language items skipped lexical matching; timing and model review remain active")
+        pr = q.get("proofread")
+        if pr:
+            out.append(f"Terminology corrections: {pr.get('local', 0)} local, {pr.get('llm', 0)} model")
+        rv = q.get("review")
+        if rv:
+            out.append(f"Review ({rv.get('model', '')}): {len(rv.get('issues') or [])} issues; {rv.get('added', 0)} missing items added")
+        elif q.get("review_skipped"):
+            out.append("Review: skipped")
+        out.append(f"Suspect transcript lines: {q.get('suspect_lines', 0)} of {q.get('lines', 0)}")
+        return out
     out = [f"条目 {items} 条，有原文依据 {backed} 条" + (f"（{backed / items:.0%}）" if items else ""),
            f"依据对不上 {ev.get('weak_evidence', 0)} 条，依据句转写可疑 {ev.get('low_confidence', 0)} 条"]
+    if ev.get("cross_language_skipped"):
+        out.append(f"跨语言条目 {ev['cross_language_skipped']} 条：已跳过字面匹配，保留时间范围与模型审核")
     pr = q.get("proofread")
     if pr:
         out.append(f"术语校对：词表修正 {pr.get('local', 0)} 处，模型修正 {pr.get('llm', 0)} 处"
@@ -113,23 +140,24 @@ def _quality(notes: dict) -> list[str]:
 # ---------------------------------------------------------------- Markdown
 def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None,
                    with_mindmap: bool = False) -> Path:
+    english = _english(notes)
     chapters = _chapters(notes)
     labels = _labels(notes, prof)
     L = [f"# {notes['title']}", ""]
     if notes.get("one_liner"):
         L += [f"> {notes['one_liner']}", ""]
-    L += [f"来源：`{video.name}`", ""]
+    L += [f"{'Source' if english else '来源'}: `{video.name}`", ""]
 
-    L += ["## 本课摘要", ""]
+    L += ["## " + ("Lesson summary" if english else "本课摘要"), ""]
     if notes.get("summary_points"):
         L += [f"- {p}" for p in notes["summary_points"]] + [""]
     elif notes.get("summary"):
         L += [notes["summary"], ""]
 
     if with_mindmap:
-        L += ["## 思维导图", "", "```mermaid", mindmap(notes, chapters), "```", ""]
+        L += ["## " + ("Mind map" if english else "思维导图"), "", "```mermaid", mindmap(notes, chapters), "```", ""]
 
-    L += ["## 目录", ""]
+    L += ["## " + ("Contents" if english else "目录"), ""]
     for ch in chapters:
         L.append(f"- **{ch['title']}**")
         L += [f"  - {s['label']}（{fmt_ts(s['start'])}）" for s in ch["sections"] if s["label"]]
@@ -138,7 +166,7 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
     for ch in chapters:
         L += ["---", "", f"## {ch['title']}", ""]
         for s in ch["sections"]:
-            L += ([f"### {s['label']}", ""] if s["label"] else []) + [f"`{_range(s)}`", ""]
+            L += ([f"### {s['label']}", ""] if s["label"] else []) + [f"`{_range(s, english)}`", ""]
             if s.get("frame"):
                 cap = s["figure"].get("caption") or ""
                 L += [f"![{cap}]({s['frame']})", ""]
@@ -155,7 +183,7 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
                         L.append(f"  - 🔍 {_flag_text(f)}")
                 L.append("")
             if s.get("demos"):
-                L += ["**🔊 示范**", ""]
+                L += [f"**🔊 {'Demonstrations' if english else '示范'}**", ""]
                 for d in s["demos"]:
                     span = f"{fmt_ts(d['start'])}–{fmt_ts(d['end'])}"
                     link = f"[▶ {span}]({d['file']})" if d.get("file") else span
@@ -163,8 +191,10 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
                 L.append("")
 
     if notes.get("homework") or notes.get("practice") or notes.get("quiz"):
-        L += ["---", "", "## 课后复习", ""]
-        for key, head in (("homework", "📌 老师布置的作业"), ("practice", "课堂练习（可回家重复）")):
+        L += ["---", "", "## " + ("Review and practice" if english else "课后复习"), ""]
+        heads = (("homework", "📌 Assigned homework"), ("practice", "Class practice to repeat")) if english else \
+                (("homework", "📌 老师布置的作业"), ("practice", "课堂练习（可回家重复）"))
+        for key, head in heads:
             if not notes.get(key):
                 continue
             L += [f"### {head}", ""]
@@ -173,15 +203,17 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
                 L += [f"  - 🔍 {_flag_text(f)}" for f in _pflags(p)]
             L.append("")
         if notes.get("quiz"):
-            L += ["### 自测题", ""]
+            L += ["### " + ("Self-check" if english else "自测题"), ""]
             for i, q in enumerate(notes["quiz"], 1):
                 L += [f"{i}. {q['q']}", ""] + [f"   - 🔍 {_flag_text(f)}" for f in _pflags(q)] + [
-                    f"   <details><summary>答案</summary>{q['a']}</details>", ""]
+                    f"   <details><summary>{'Answer' if english else '答案'}</summary>{q['a']}</details>", ""]
 
     qual = _quality(notes)
     if qual:
-        L += ["---", "", "<details><summary>质量检查</summary>", ""] + [f"- {x}" for x in qual] + [
-            "", "🔍 标记只是提示，不代表一定有错：点时间戳回看原视频，以老师原声为准。", "", "</details>", ""]
+        hint = ("🔍 Flags are prompts for review, not proof of an error. Use the timestamp to check the original video."
+                if english else "🔍 标记只是提示，不代表一定有错：点时间戳回看原视频，以老师原声为准。")
+        L += ["---", "", f"<details><summary>{'Quality check' if english else '质量检查'}</summary>", ""] + [f"- {x}" for x in qual] + [
+            "", hint, "", "</details>", ""]
     out.write_text("\n".join(L), encoding="utf-8")
     return out
 
@@ -190,6 +222,7 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
 def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
                with_mindmap: bool = False) -> Path:
     e = html.escape
+    english = _english(notes)
     chapters = _chapters(notes)
     labels = _labels(notes, prof)
     video_src = os.path.relpath(video, out.parent)
@@ -201,17 +234,17 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
     body = [f"<h1>{e(notes['title'])}</h1>"]
     if notes.get("one_liner"):
         body.append(f'<p class="one">{e(notes["one_liner"])}</p>')
-    body.append(f'<div class="src">来源：{e(video.name)}</div>')
+    body.append(f'<div class="src">{"Source" if english else "来源"}: {e(video.name)}</div>')
 
     summ = (("<ul>" + "".join(f"<li>{e(p)}</li>" for p in notes["summary_points"]) + "</ul>")
             if notes.get("summary_points") else f"<p>{e(notes.get('summary', ''))}</p>")
-    body.append(f'<section class="card"><h2>本课摘要</h2>{summ}</section>')
+    body.append(f'<section class="card"><h2>{"Lesson summary" if english else "本课摘要"}</h2>{summ}</section>')
     if with_mindmap:
-        body.append(f'<section class="card"><h2>思维导图</h2><pre class="mermaid">{e(mindmap(notes, chapters))}</pre></section>')
+        body.append(f'<section class="card"><h2>{"Mind map" if english else "思维导图"}</h2><pre class="mermaid">{e(mindmap(notes, chapters))}</pre></section>')
     toc = "".join(f'<li><b>{e(ch["title"])}</b><ul>' + "".join(
         f'<li><a href="#s{id(s)}">{e(s["label"])}</a> <span class="muted">{fmt_ts(s["start"])}</span></li>'
         for s in ch["sections"] if s["label"]) + "</ul></li>" for ch in chapters)
-    body.append(f'<section class="card toc"><h2>目录</h2><ul>{toc}</ul></section>')
+    body.append(f'<section class="card toc"><h2>{"Contents" if english else "目录"}</h2><ul>{toc}</ul></section>')
 
     for ch in chapters:
         body.append(f'<h2 class="chapter">{e(ch["title"])}</h2>')
@@ -232,7 +265,7 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
                     lis.append(f"<li>{e(it['text'])}{ts}{flags}</li>")
                 h.append(f'<h4 class="{kind}">{e(labels[kind])}</h4><ul>{"".join(lis)}</ul>')
             if s.get("demos"):
-                h.append('<h4>🔊 示范</h4>')
+                h.append(f'<h4>🔊 {"Demonstrations" if english else "示范"}</h4>')
                 for d in s["demos"]:
                     player = f'<audio controls preload="none" src="{e(d["file"])}"></audio>' if d.get("file") else ""
                     h.append(f'<div class="demo">{ts_link(d["start"])}<span>{e(d.get("desc", ""))}</span>{player}</div>')
@@ -240,8 +273,10 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
             body.append("".join(h))
 
     if notes.get("homework") or notes.get("practice") or notes.get("quiz"):
-        r = ['<h2 class="chapter">课后复习</h2><section class="card">']
-        for key, head in (("homework", "📌 老师布置的作业"), ("practice", "课堂练习（可回家重复）")):
+        r = [f'<h2 class="chapter">{"Review and practice" if english else "课后复习"}</h2><section class="card">']
+        heads = (("homework", "📌 Assigned homework"), ("practice", "Class practice to repeat")) if english else \
+                (("homework", "📌 老师布置的作业"), ("practice", "课堂练习（可回家重复）"))
+        for key, head in heads:
             if not notes.get(key):
                 continue
             r.append(f"<h4>{head}</h4><ul class='check'>" + "".join(
@@ -249,21 +284,22 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
                 + "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in _pflags(p)) + "</li>"
                 for p in notes[key]) + "</ul>")
         if notes.get("quiz"):
-            r.append("<h4>自测题</h4><ol>" + "".join(
+            r.append(f'<h4>{"Self-check" if english else "自测题"}</h4><ol>' + "".join(
                 f"<li>{e(q['q'])}" + "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in _pflags(q))
-                + f"<details><summary>答案</summary>{e(q['a'])}</details></li>"
+                + f"<details><summary>{'Answer' if english else '答案'}</summary>{e(q['a'])}</details></li>"
                 for q in notes["quiz"]) + "</ol>")
         r.append("</section>")
         body.append("".join(r))
     qual = _quality(notes)
     if qual:
-        body.append('<details class="quality"><summary>质量检查</summary><ul>'
+        body.append(f'<details class="quality"><summary>{"Quality check" if english else "质量检查"}</summary><ul>'
                     + "".join(f"<li>{e(x)}</li>" for x in qual)
-                    + "</ul><p class='muted'>🔍 标记只是提示，不代表一定有错：点时间戳回看原视频，以老师原声为准。</p></details>")
+                    + ("</ul><p class='muted'>🔍 Flags are prompts for review, not proof of an error. Use the timestamp to check the original video.</p></details>"
+                       if english else "</ul><p class='muted'>🔍 标记只是提示，不代表一定有错：点时间戳回看原视频，以老师原声为准。</p></details>"))
 
     mermaid_js = ('<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";'
                   'mermaid.initialize({startOnLoad:true,theme:"dark"});</script>') if with_mindmap else ""
-    doc = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+    doc = f"""<!DOCTYPE html><html lang="{'en' if english else 'zh-CN'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(notes['title'])}</title>
 <style>
 body{{background:{BG};color:{TEXT};font-family:-apple-system,"PingFang SC","Hiragino Sans GB",sans-serif;
