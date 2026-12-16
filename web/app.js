@@ -88,7 +88,7 @@ function showEmptySource() {
   $("drop-chosen").hidden = true;
   $("source-chosen").hidden = true;
   $("selected-meta").hidden = true;
-  $("privacy-text").textContent = "本地视频只在这台 Mac 上处理，不会上传";
+  $("privacy-text").textContent = "视频不会上传；转写文字和候选截图会发给 AI 整理";
 }
 
 async function inspectSource() {
