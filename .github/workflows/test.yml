@@ -32,7 +32,7 @@ jobs:
         run: ./install.sh
       - name: Unit tests (Windows)
         if: runner.os == 'Windows'
-        run: .venv\Scripts\python.exe -m unittest discover -s tests
+        run: .venv\Scripts\python.exe scripts/ci_annotate.py .venv\Scripts\python.exe -m unittest discover -s tests
       - name: Unit tests (macOS)
         if: runner.os == 'macOS'
         run: .venv/bin/python -m unittest discover -s tests
@@ -46,7 +46,8 @@ jobs:
           $v.Speak("Welcome to the lesson. Breathe in slowly and keep your shoulders relaxed. Do not hold your breath while singing.")
           $v.Dispose()
           ffmpeg -v error -f lavfi -i testsrc=size=640x360:rate=10 -i speech.wav -shortest -pix_fmt yuv420p "测试 课程.mp4"
-          .venv\Scripts\python.exe v2n.py "测试 课程.mp4" --no-llm --model tiny --lang en
+          .venv\Scripts\python.exe scripts/ci_annotate.py .venv\Scripts\python.exe v2n.py "测试 课程.mp4" --no-llm --model tiny --lang en
+          if ($LASTEXITCODE) { exit 1 }
           Get-Content "测试 课程_notes\transcript.txt" -Encoding utf8
           if (-not (Select-String -Path "测试 课程_notes\transcript.txt" -Pattern "shoulder" -Quiet)) { exit 1 }
       - name: Window opens (Windows)
