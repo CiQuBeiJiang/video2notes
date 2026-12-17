@@ -9,6 +9,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from functools import lru_cache
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -381,12 +382,23 @@ def _download_video(url: str, title: str, *, language: str = "auto",
         "no_warnings": True,
         "progress_hooks": [progress],
     }
-    try:
-        with YoutubeDL(options) as loader:
-            data = loader.extract_info(url, download=True)
-            prepared = Path(loader.prepare_filename(data))
-    except Exception as exc:  # yt-dlp has site-specific exception subclasses
-        raise ValueError("无法下载这个视频；登录、付费或加密课程暂不支持") from exc
+    for attempt in range(3):
+        try:
+            with YoutubeDL(options) as loader:
+                data = loader.extract_info(url, download=True)
+                prepared = Path(loader.prepare_filename(data))
+            break
+        except Exception as exc:  # yt-dlp has site-specific exception subclasses
+            # YouTube sometimes answers 403 to one download link and not the next; a fresh
+            # extraction usually works. Anything else (login, paywall) won't change on retry.
+            transient = any(code in str(exc) for code in ("403", "429", "502", "503", "timed out"))
+            if transient and attempt < 2:
+                print(f"  · 下载被拒绝，{3 * (attempt + 1)} 秒后重试（{attempt + 1}/2）", flush=True)
+                time.sleep(3 * (attempt + 1))
+                continue
+            if transient:
+                raise ValueError("视频网站暂时拒绝下载，过几分钟再试一次") from exc
+            raise ValueError("无法下载这个视频；登录、付费或加密课程暂不支持") from exc
     candidates = [prepared.with_suffix(".mp4"), prepared, *folder.glob(f"{stem}.*")]
     video = next((p for p in candidates if p.is_file() and p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}), None)
     if video is None:
