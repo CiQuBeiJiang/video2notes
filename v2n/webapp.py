@@ -27,6 +27,11 @@ WEB_ROOT = ROOT / "web"
 HISTORY = ROOT / "user_data" / "history.json"
 STUDY = ROOT / "user_data" / "study.json"
 STUDY_LOCK = threading.Lock()
+# Windows takes these from the registry, where another program may have changed them; WebView2
+# then refuses a stylesheet that isn't served as text/css.
+for _type, _suffix in (("text/javascript", ".js"), ("text/css", ".css"), ("text/html", ".html"),
+                       ("image/svg+xml", ".svg"), ("application/json", ".json")):
+    mimetypes.add_type(_type, _suffix)
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 
