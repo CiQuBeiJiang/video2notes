@@ -125,9 +125,10 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("未找到原文依据", md)
         self.assertIn("转写可能有误", md)
         self.assertIn("〔00:03〕", md)
-        # review: contradiction flag with suggestion, and an added item
+        # review: the contradicted item is corrected (old text kept in the flag), and an added item
         self.assertIn("建议向老师确认", md)
-        self.assertIn("建议：用气息支撑", md)
+        self.assertIn("- 用气息支撑而不是喉咙使劲\n", md)
+        self.assertIn("原来写的是：唱歌要用力喊", md)
         self.assertIn("审核补充", md)
         self.assertEqual(notes["quality"]["review"]["added"], 1)
         # hallucination line marked suspect

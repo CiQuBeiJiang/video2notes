@@ -66,7 +66,9 @@ def _pflags(p) -> list:
 
 def _flag_text(f: dict) -> str:
     t = f["note"]
-    if f.get("suggest"):
+    if f.get("fixed_from"):
+        t += f"；已按原话改正，原来写的是：{f['fixed_from']}"
+    elif f.get("suggest"):
         t += f"；建议：{f['suggest']}"
     return t
 

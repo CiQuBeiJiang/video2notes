@@ -62,7 +62,7 @@ function reviewLog() {
   summary.textContent = "审核记录 · " + reviewNotes.length + " 条需要留意";
   const hint = document.createElement("p");
   hint.className = "review-hint";
-  hint.textContent = "AI 复核时觉得这些地方和老师原话对不上，或者是复核时补进来的。拿不准就点时间听一下原话。";
+  hint.textContent = "AI 复核时觉得这些地方和老师原话对不上，能改的已经直接改正，原来的写法也列在这里；还有复核时补进来的内容。拿不准就点时间听一下原话。";
   const list = document.createElement("ol");
   reviewNotes.forEach((r) => {
     const li = document.createElement("li");

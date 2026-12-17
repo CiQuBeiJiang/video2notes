@@ -1,5 +1,6 @@
 import unittest
 
+from v2n import review
 from v2n.review import already_noted, apply, section_parts
 
 
@@ -31,6 +32,35 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(already_noted("The next video covers correlation", [], notes))
         self.assertTrue(already_noted("It minimizes squared vertical residuals", [], notes))
 
+
+
+class FixTests(unittest.TestCase):
+    def _notes(self):
+        return {"sections": [{"title": "t", "start": 0, "end": 9,
+                              **{k: [] for k in review.ITEM_KINDS},
+                              "points": [{"id": "s1.p1", "text": "大O表示下界，Ω表示上界。", "ev": [], "flags": []},
+                                         {"id": "s1.p2", "text": "训练误差约 0.48K，w 约 0.97，b 约 0.1K。", "ev": [], "flags": []}]}],
+                "quiz": [{"id": "quiz.1", "q": "q", "a": "礼拜五", "flags": []}]}
+
+    def test_a_whole_corrected_item_replaces_the_wrong_one(self):
+        notes, report = self._notes(), {"issues": [], "added": 0}
+        review.apply(notes, {"issues": [{"id": "s1.p1", "type": "distorted", "note": "说反了",
+                                         "suggest": "大O表示上界，Ω表示下界。"}]}, [], report)
+        item = notes["sections"][0]["points"][0]
+        self.assertEqual(item["text"], "大O表示上界，Ω表示下界。")
+        self.assertEqual(item["flags"][0]["fixed_from"], "大O表示下界，Ω表示上界。")
+        self.assertEqual(report["fixed"], 1)
+
+    def test_fragments_instructions_and_quiz_answers_are_only_suggested(self):
+        notes, report = self._notes(), {"issues": [], "added": 0}
+        review.apply(notes, {"issues": [
+            {"id": "s1.p2", "type": "distorted", "note": "n", "suggest": "约 500 人次。"},
+            {"id": "s1.p1", "type": "misheard", "note": "n", "suggest": "把“下界”改为“上界”。"},
+            {"id": "quiz.1", "type": "contradiction", "note": "n", "suggest": "礼拜一"}]}, [], report)
+        self.assertEqual(notes["sections"][0]["points"][1]["text"], "训练误差约 0.48K，w 约 0.97，b 约 0.1K。")
+        self.assertEqual(notes["sections"][0]["points"][0]["text"], "大O表示下界，Ω表示上界。")
+        self.assertEqual(notes["quiz"][0]["a"], "礼拜五")
+        self.assertNotIn("fixed", report)
 
 if __name__ == "__main__":
     unittest.main()

@@ -229,7 +229,7 @@ def main() -> int:
         rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
                            force=redo, usage=usage, note_language=args.note_lang)
         quality["review"] = rv
-        print(f"  · 标记 {len(rv['issues'])} 条，补充 {rv['added']} 条（审核模型：{review_model}）")
+        print(f"  · 标记 {len(rv['issues'])} 条（其中改正 {rv.get('fixed', 0)} 条），补充 {rv['added']} 条（审核模型：{review_model}）")
     else:
         quality["review_skipped"] = True
         print("  · 已跳过")

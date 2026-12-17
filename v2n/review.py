@@ -37,7 +37,7 @@ TASK = """任务：你是审稿人。下面是根据上面转写稿写成的笔�
 原则：拿不准就不要报；不要挑措辞、风格的毛病；没有问题就返回空数组。
 输出：
 {{
-  "issues": [{{"id": "条目编号", "type": "unsupported|distorted|contradiction|misheard", "note": "一句话说明", "suggest": "建议改成的说法（可选）"}}],
+  "issues": [{{"id": "条目编号", "type": "unsupported|distorted|contradiction|misheard", "note": "一句话说明", "suggest": "改好后的整条内容，能直接替换原文（unsupported 可以不给）"}}],
   "missing": [{{"section": 小节序号, "kind": "points|mistakes|exercises", "text": "漏掉的内容", "ev": [句号], "nearest": "意思最接近的已有条目编号", "new": "比那条多出的关键信息；没有就不要列这一条"}}]
 }}
 
@@ -132,8 +132,19 @@ def already_noted(text: str, ev: list[int], notes: dict) -> bool:
     return bool(near) and _covered(text, "。".join(near)) >= SAME_SOURCE
 
 
+INSTRUCTION = re.compile(r"^(把|将|改为|改成|应为|应该是|删除|Change|Replace|Delete)", re.I)
+
+
+def fixable(kind: str, old: str, new: str) -> bool:
+    """Replace the item's text with the reviewer's version? Only when it is a whole rewritten item,
+    not an instruction ("把 A 改为 B") or a fragment that would drop the rest of the item."""
+    return (kind != "unsupported" and bool(new) and new != old and not INSTRUCTION.match(new)
+            and len(new) >= 0.6 * len(old))
+
+
 def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
     items = {it["id"]: it for _s, _k, it in iter_items(notes) if "id" in it}
+    in_sections = set(items)
     extra = (notes.get("homework") or []) + (notes.get("practice") or []) + (notes.get("quiz") or [])
     items.update({x["id"]: x for x in extra if isinstance(x, dict) and "id" in x})
     for issue in data.get("issues") or []:
@@ -143,8 +154,15 @@ def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
             continue
         note = str(issue.get("note") or TYPES[kind]).strip()
         flag = {"type": f"review_{kind}", "note": f"{TYPES[kind]}：{note}" if note != TYPES[kind] else note}
-        if issue.get("suggest"):
-            flag["suggest"] = str(issue["suggest"]).strip()
+        suggest = str(issue.get("suggest") or "").strip()
+        if it["id"] in in_sections and fixable(kind, it["text"], suggest):
+            # A wrong sentence left in the notes gets learned, even with a warning at the end, so
+            # take the reviewer's version (it was right in all 19 planted cases) and keep the old one.
+            flag["fixed_from"] = it["text"]
+            it["text"] = suggest
+            report["fixed"] = report.get("fixed", 0) + 1
+        elif suggest:
+            flag["suggest"] = suggest
         it["flags"].append(flag)
         report["issues"].append({"id": it["id"], "type": kind, "note": note})
 
