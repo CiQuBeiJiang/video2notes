@@ -112,6 +112,7 @@
             <div class="option-controls">
               <label class="check-control" for="review"><input id="review" type="checkbox" checked><span>审核笔记</span></label>
               <label class="check-control" for="strict-review" title="用更强的模型复核，一节 90 分钟的课约多花 ¥0.8"><input id="strict-review" type="checkbox"><span>严格审核</span></label>
+              <label class="check-control" for="quiz-on" title="顺便出几道自测题，之后在「复习」里做；题数在「更多设置」里改"><input id="quiz-on" type="checkbox" checked><span>复习题</span></label>
               <label class="check-control" for="mindmap"><input id="mindmap" type="checkbox"><span>思维导图</span></label>
             </div>
 
@@ -141,6 +142,10 @@
                   <label class="setting-row" for="revisualize"><span>重新挑截图</span><input id="revisualize" class="switch" type="checkbox"></label>
                   <label class="setting-row" for="force"><span>全部从头来<small>不用缓存，会重新付费</small></span><input id="force" class="switch" type="checkbox"></label>
                   <label class="setting-row" for="no-llm"><span>只转写，不调用 AI</span><input id="no-llm" class="switch" type="checkbox"></label>
+                </section>
+                <section>
+                  <h3>复习</h3>
+                  <label class="setting-row" for="quiz-count"><span>每节课出几道自测题<small>内容少的课会少出一些</small></span><select id="quiz-count"><option value="3">3 道</option><option value="5" selected>5 道（默认）</option><option value="8">8 道</option><option value="10">10 道</option><option value="15">15 道</option><option value="20">20 道</option></select></label>
                 </section>
                 <section>
                   <h3>阅读体验</h3>

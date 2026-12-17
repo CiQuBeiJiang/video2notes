@@ -65,6 +65,7 @@ def main() -> int:
     ap.add_argument("--strict-review", action="store_true",
                     help="严格审核：用更强的 Pro 模型复核（一节课约多 ¥1）")
     ap.add_argument("--mindmap", action="store_true", help="在笔记里加思维导图（Mermaid）")
+    ap.add_argument("--quiz", type=int, default=5, help="自测题大约几道（0 = 不出题，默认 5）")
     ap.add_argument("--revisualize", action="store_true", help="只重做视觉选帧（保留转写和课程分析缓存）")
     ap.add_argument("--cue-library", type=Path, help="自定义视觉提示词库 JSON")
     ap.add_argument("--transcript-json", type=Path, help=argparse.SUPPRESS)
@@ -103,6 +104,7 @@ def main() -> int:
             "no_proofread": args.no_proofread,
             "no_review": args.no_review,
             "mindmap": args.mindmap,
+            "quiz": args.quiz,
             "transcript_source": "web_subtitles" if args.transcript_json else "whisper",
         },
     })
@@ -215,7 +217,7 @@ def main() -> int:
     step("6/9 整理结构（合并小节、分章、去重、摘要、复习）")
     if use_llm:
         organize.organize(notes, prof, cl=cl, model=model, cache_dir=llm_cache, force=redo,
-                          usage=usage, note_language=args.note_lang)
+                          usage=usage, note_language=args.note_lang, quiz=args.quiz)
     else:
         organize.default_structure(notes)
     print(f"  · {len(notes['sections'])} 个小节，{len(notes['chapters'])} 章")

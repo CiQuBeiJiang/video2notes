@@ -32,7 +32,7 @@ TASK = """下面是一节{label}笔记的初稿（按时间顺序的小节和条
   优先按课件的结构分章、沿用课件的章名。小节不超过 3 个时只分 1 章；否则分 2-5 章，章名是比小节更大的主题。
 - drop 只删除意思重复的条目（保留表述更好的那条），不要删除不重复的内容；没有就空数组。
 - homework 只写老师明确说「课后/回去/作业」要做的；practice 写课上做过的练习或体验；两者都可以为空，不要重复。
-- quiz 3-5 题。所有内容只能来自初稿：初稿没写的次数、时长、拍数、动作、方法一律不要加，老师没说练几遍就不要写数字。
+- {quiz_rule}所有内容只能来自初稿：初稿没写的次数、时长、拍数、动作、方法一律不要加，老师没说练几遍就不要写数字。
 - {language_instruction}
 
 初稿：
@@ -54,17 +54,19 @@ def _draft(notes: dict) -> str:
 
 def organize(notes: dict, prof: dict, *, cl, model: str, cache_dir: Path | None = None,
              force: bool = False, usage: UsageTracker | None = None,
-             note_language: str = "zh") -> dict:
+             note_language: str = "zh", quiz: int = 5) -> dict:
     duration = notes["sections"][-1]["end"] - notes["sections"][0]["start"] if notes["sections"] else 0
     target = max(1, round(duration / 60 / 7))
     messages = [{"role": "system", "content": f"你是一位{prof['role']}，擅长把课堂笔记整理得层次清楚、精炼。只输出 JSON。"},
                 {"role": "user", "content": TASK.format(
                     label=prof["label"], target=target, draft=_draft(notes),
-                    language_instruction=prompts.output_language(note_language))}]
+                    language_instruction=prompts.output_language(note_language),
+                    quiz_rule=prompts.quiz_rule(quiz))}]
     print(f"  · 调用 {model} 整理结构…")
     data = llm.call_json(cl, model, messages, cache_dir=cache_dir, force=force, usage=usage,
                          stage="organize", max_tokens=12000)
     apply(notes, data)
+    notes["quiz"] = notes["quiz"][:max(quiz, 0)]
     return data
 
 

@@ -410,6 +410,7 @@ function payloadFromForm() {
     strict_review: $("review").checked && $("strict-review").checked,
     no_proofread: !$("proofread").checked,
     mindmap: $("mindmap").checked,
+    quiz: $("quiz-on").checked ? Number($("quiz-count").value) : 0,
     reanalyze: $("reanalyze").checked,
     revisualize: $("revisualize").checked,
     force: $("force").checked,
@@ -1200,6 +1201,19 @@ enableDesktop();
   strict.addEventListener("change", () => localStorage.setItem("keke-strict-review", strict.checked ? "1" : "0"));
   review.addEventListener("change", sync);
   sync();
+})();
+
+// 复习题: on/off and how many, remembered between launches.
+(() => {
+  const on = $("quiz-on"), count = $("quiz-count");
+  const saved = localStorage.getItem("keke-quiz");
+  if (saved !== null) {
+    on.checked = saved !== "0";
+    if (saved !== "0" && [...count.options].some((o) => o.value === saved)) count.value = saved;
+  }
+  const save = () => localStorage.setItem("keke-quiz", on.checked ? count.value : "0");
+  on.addEventListener("change", save);
+  count.addEventListener("change", () => { on.checked = true; save(); });
 })();
 
 // ---- Outline follows the reading position (continuous reading mode) ----

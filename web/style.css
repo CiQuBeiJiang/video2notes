@@ -1444,3 +1444,4 @@ html.not-mac:has(body.desktop), .not-mac body.desktop { background: linear-gradi
 @media (prefers-color-scheme: dark) {
   html.not-mac:has(body.desktop), .not-mac body.desktop { background: linear-gradient(160deg, #2c2a3b, #242428 55%, #262635); }
 }
+

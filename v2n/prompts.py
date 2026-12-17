@@ -49,3 +49,10 @@ def chunks(segs: list[dict], max_chars: int = 36000) -> list[list[dict]]:
     if cur:
         out.append(cur)
     return out
+
+
+def quiz_rule(count: int) -> str:
+    """How many self-check questions to ask for; 0 turns them off."""
+    if count <= 0:
+        return "quiz 给空数组，这次不要出题。"
+    return f"quiz 出 {count} 题左右，覆盖全课最重要的内容；内容不够就少出，不要凑数。"

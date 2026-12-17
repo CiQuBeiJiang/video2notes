@@ -492,6 +492,11 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     for key, flag in flags.items():
         if payload.get(key):
             command.append(flag)
+    try:
+        quiz = int(payload.get("quiz", 5))
+    except (TypeError, ValueError):
+        quiz = 5
+    command += ["--quiz", str(min(max(quiz, 0), 30))]
     if source_url and payload.get("prefer_subtitles", True):
         command.append("--prefer-subtitles")
     cue_library = str(payload.get("cue_library") or "").strip()

@@ -408,6 +408,7 @@ ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读�
   "quiz": [{"q": "自测题", "a": "答案"}]
 }
 要求：小节跟随文章脉络，通常 3-10 节；points 每节 2-6 条；没有 cautions/actions 就给空数组；不要编造。
+{quiz_rule}
 {language_instruction}
 
 网页标题：{title}
@@ -417,14 +418,15 @@ ARTICLE_TASK = """请只依据下面网页正文，整理成适合连续阅读�
 """
 
 
-def _article_prompt(title: str, url: str, text: str, note_language: str = "zh") -> str:
+def _article_prompt(title: str, url: str, text: str, note_language: str = "zh", quiz: int = 5) -> str:
     # str.format would trip over the JSON braces in the template, so fill the slots by name.
     return (ARTICLE_TASK.replace("{title}", title).replace("{url}", url).replace("{text}", text)
-            .replace("{language_instruction}", prompts.output_language(note_language)))
+            .replace("{language_instruction}", prompts.output_language(note_language))
+            .replace("{quiz_rule}", prompts.quiz_rule(quiz)))
 
 
 def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, force: bool,
-                   note_language: str = "zh") -> dict:
+                   note_language: str = "zh", quiz: int = 5) -> dict:
     usage = UsageTracker(out / "usage.json", {"source_url": url, "source_type": "article",
                                                "output": str(out), "note_language": note_language})
     try:
@@ -448,11 +450,12 @@ def _article_notes(url: str, title: str, text: str, out: Path, *, no_llm: bool, 
             data = llm.call_json(
                 cl, model,
                 [{"role": "system", "content": "你擅长忠实整理网页资料，只输出 JSON。"},
-                 {"role": "user", "content": _article_prompt(title, url, clipped, note_language)}],
+                 {"role": "user", "content": _article_prompt(title, url, clipped, note_language, quiz)}],
                 cache_dir=out / "cache" / "llm", force=force, usage=usage,
                 stage="article_summary", max_tokens=12000,
             )
         notes = _normalize_article(data, title, url, note_language)
+        notes["quiz"] = notes["quiz"][:max(quiz, 0)]
         (out / "notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
         (out / "source.txt").write_text(text, encoding="utf-8")
         usage.finish("completed")
@@ -537,7 +540,7 @@ def _forward_video(url: str, info: dict, out: Path, args) -> int:
         url, info["title"], language=args.lang, prefer_subtitles=args.prefer_subtitles)
     command = [python(), str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", args.format,
                "--model", args.model, "--lang", args.lang, "--note-lang", args.note_lang,
-               "--backend", args.backend, "--profile", args.profile]
+               "--backend", args.backend, "--profile", args.profile, "--quiz", str(args.quiz)]
     if subtitle:
         transcript_path = out / "cache" / "web_subtitles.json"
         transcript_path.parent.mkdir(parents=True, exist_ok=True)
@@ -583,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
                  "no-review", "strict-review", "no-proofread", "mindmap"):
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--cue-library")
+    parser.add_argument("--quiz", type=int, default=5)
     parser.add_argument("--prefer-subtitles", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -609,7 +613,7 @@ def _run(args) -> int:
     print(f"▶ 2/4 提取正文（{len(text)} 字）", flush=True)
     print("▶ 3/4 整理笔记", flush=True)
     notes = _article_notes(final_url, title, text, out, no_llm=args.no_llm, force=args.force,
-                           note_language=args.note_lang)
+                           note_language=args.note_lang, quiz=args.quiz)
     print("▶ 4/4 生成笔记文件", flush=True)
     if args.format == "html":
         _write_article_html(notes, out / "notes.html")

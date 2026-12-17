@@ -21,7 +21,7 @@ class WebAppTests(unittest.TestCase):
             command, actual_out, fmt = build_command({
                 "video": str(video), "out": str(out), "format": "html",
                 "model": "small", "backend": "auto", "lang": "zh", "note_lang": "en",
-                "no_vision": True, "reanalyze": True,
+                "no_vision": True, "reanalyze": True, "quiz": 99,
             })
             self.assertEqual(actual_out, out.resolve())
             self.assertEqual(fmt, "html")
@@ -31,6 +31,7 @@ class WebAppTests(unittest.TestCase):
             self.assertIn("--note-lang", command)
             self.assertEqual(command[command.index("--note-lang") + 1], "en")
             self.assertEqual(command[command.index("--profile") + 1], "auto")
+            self.assertEqual(command[command.index("--quiz") + 1], "30")
 
     def test_build_command_accepts_public_url(self):
         with mock.patch("v2n.url_source.validate_public_url", return_value="https://example.com/course"):
