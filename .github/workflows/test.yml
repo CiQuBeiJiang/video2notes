@@ -1,0 +1,71 @@
+name: tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "0"   # catch code that only works with a UTF-8 default
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Install with the script people use (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File install.ps1 -Yes
+      - name: Install with the script people use (macOS)
+        if: runner.os == 'macOS'
+        run: ./install.sh
+      - name: Unit tests (Windows)
+        if: runner.os == 'Windows'
+        run: .venv\Scripts\python.exe -m unittest discover -s tests
+      - name: Unit tests (macOS)
+        if: runner.os == 'macOS'
+        run: .venv/bin/python -m unittest discover -s tests
+      - name: Real transcription without AI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $v = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $v.SetOutputToWaveFile("$pwd\speech.wav")
+          $v.Speak("Welcome to the lesson. Breathe in slowly and keep your shoulders relaxed. Do not hold your breath while singing.")
+          $v.Dispose()
+          ffmpeg -v error -f lavfi -i testsrc=size=640x360:rate=10 -i speech.wav -shortest -pix_fmt yuv420p "测试 课程.mp4"
+          .venv\Scripts\python.exe v2n.py "测试 课程.mp4" --no-llm --model tiny --lang en
+          Get-Content "测试 课程_notes\transcript.txt" -Encoding utf8
+          if (-not (Select-String -Path "测试 课程_notes\transcript.txt" -Pattern "shoulder" -Quiet)) { exit 1 }
+      - name: Window opens (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process .venv\Scripts\python.exe -ArgumentList "app.py" -PassThru -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+          Start-Sleep 25
+          $p.Refresh()
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $img.Save("$pwd\window.png")
+          Get-Content err.txt, out.txt
+          if ($p.HasExited) { exit 1 }
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-window
+          path: window.png

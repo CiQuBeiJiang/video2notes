@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 
 from v2n import (analyze, evidence, llm, media, organize, profile, proofread, render, review, singing,
                  scenes, transcribe, vision, visual_cues)
+from v2n.osenv import utf8_output
 from v2n.usage import UsageTracker
 
 
@@ -39,7 +40,8 @@ def load_or(path: Path, force: bool, fn, usage: UsageTracker | None = None, stag
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="声乐课视频 → 图文笔记（Markdown / HTML）")
+    utf8_output()
+    ap = argparse.ArgumentParser(description="课程视频 → 图文笔记（Markdown / HTML）")
     ap.add_argument("video", type=Path)
     ap.add_argument("-o", "--out", type=Path, help="输出目录，默认 <视频名>_notes/")
     ap.add_argument("--model", default="turbo",

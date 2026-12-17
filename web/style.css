@@ -20,7 +20,7 @@
   --priority-wash: rgba(200, 50, 64, .075);
   --shadow-sm: 0 0 0 .5px rgba(26, 26, 36, .08), 0 1px 2px rgba(26, 26, 36, .06);
   --shadow-panel: 0 0 0 .5px rgba(20, 20, 30, .08), 0 14px 38px rgba(20, 20, 35, .16);
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", "Helvetica Neue", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -1438,3 +1438,9 @@ button.search-hit:hover { color: var(--accent-strong); }
 .search-hit mark { border-radius: 3px; background: color-mix(in srgb, var(--amber) 38%, transparent); color: inherit; }
 .search-lesson .ts { flex: none; margin-top: 12px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--accent-wash); color: var(--accent-strong); font: 600 11px/18px var(--font); font-variant-numeric: tabular-nums; }
 .search-lesson summary { margin-top: 10px; color: var(--text-2); font-size: 12px; }
+
+/* Outside macOS the window has no blur behind it, so paint a solid backdrop instead. */
+html.not-mac:has(body.desktop), .not-mac body.desktop { background: linear-gradient(160deg, #e4e2f2, #eceef5 55%, #e3e6f0); }
+@media (prefers-color-scheme: dark) {
+  html.not-mac:has(body.desktop), .not-mac body.desktop { background: linear-gradient(160deg, #2c2a3b, #242428 55%, #262635); }
+}

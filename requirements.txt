@@ -1,7 +1,9 @@
-mlx-whisper>=0.4        # Apple Silicon 转写（M 系列芯片推荐）
-scenedetect[opencv-headless]>=0.6
+mlx-whisper>=0.4; sys_platform == "darwin" and platform_machine == "arm64"       # Apple 芯片上的语音识别
+faster-whisper>=1.0; sys_platform != "darwin" or platform_machine != "arm64"     # Windows / Linux / Intel Mac
+numpy>=1.24
+scenedetect>=0.6
+opencv-python-headless>=4.8
 openai>=1.0             # DeepSeek 使用 OpenAI 兼容接口
 python-dotenv>=1.0
-# 非 Apple Silicon 机器可改用：faster-whisper>=1.0
 pywebview>=5.0          # 独立窗口（app.py）
 yt-dlp>=2024.1          # 从公开视频页面或视频直链导入

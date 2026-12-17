@@ -225,7 +225,10 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
     english = _english(notes)
     chapters = _chapters(notes)
     labels = _labels(notes, prof)
-    video_src = os.path.relpath(video, out.parent)
+    try:
+        video_src = Path(os.path.relpath(video, out.parent)).as_posix()
+    except ValueError:  # Windows: the video is on another drive
+        video_src = video.resolve().as_uri()
 
     def ts_link(t: float, quote: str = "") -> str:
         tip = f' title="{e(quote)}"' if quote else ""

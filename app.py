@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Video2Notes desktop window: the local control panel in a native macOS window (pywebview).
+"""Video2Notes desktop window: the local control panel in a native window (pywebview).
 
     .venv/bin/python app.py
 """
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import threading
 from pathlib import Path
 
 import webview
 
+from v2n.osenv import MAC, open_path, reveal, utf8_output
 from v2n.webapp import STATE, anki_export, list_lessons, make_server, remember_lesson
 
 VIDEO_TYPES = ("视频文件 (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm)", "所有文件 (*.*)")
@@ -51,7 +50,7 @@ class Api:
             webview.create_window(f"笔记 · {out.name}", f"{self.base_url}/output/notes.html",
                                   width=960, height=900)
         else:
-            _open(result)
+            open_path(result)
         return True
 
     def add_lesson(self) -> dict | None:
@@ -87,14 +86,14 @@ class Api:
             webview.create_window(lesson["title"], f"{self.base_url}/lesson/{index}/notes.html",
                                   width=960, height=900)
         else:
-            _open(Path(lesson["out"]) / f"notes.{fmt}")
+            open_path(Path(lesson["out"]) / f"notes.{fmt}")
         return True
 
     def reveal_lesson(self, index: int) -> bool:
         lessons = list_lessons()
         if not 0 <= index < len(lessons):
             return False
-        subprocess.run(["open", str(lessons[index]["out"])], check=False)
+        open_path(Path(lessons[index]["out"]))
         return True
 
     def open_video(self, index: int, seconds: float = 0) -> bool:
@@ -120,24 +119,12 @@ class Api:
         if out is None or not out.exists():
             return False
         target = out / f"notes.{STATE.fmt}"
-        if sys.platform == "darwin":
-            subprocess.run(["open", "-R", str(target if target.exists() else out)], check=False)
-        else:
-            _open(out)
+        reveal(target) if target.exists() else open_path(out)
         return True
 
 
-def _open(path: Path) -> None:
-    if sys.platform == "darwin":
-        subprocess.run(["open", str(path)], check=False)
-    elif sys.platform.startswith("win"):
-        import os
-        os.startfile(path)  # type: ignore[attr-defined]
-    else:
-        subprocess.run(["xdg-open", str(path)], check=False)
-
-
 def main() -> None:
+    utf8_output()
     server = make_server("127.0.0.1", 0)  # any free port
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -145,7 +132,7 @@ def main() -> None:
 
     api = Api(base)
     api.window = webview.create_window(APP_NAME, base, js_api=api, width=1040, height=720,
-                                       min_size=(820, 560), vibrancy=True, transparent=True)
+                                       min_size=(820, 560), vibrancy=MAC, transparent=MAC)
 
     def after_start():
         # Runs on its own thread once the GUI loop is up; doing this inside a `loaded` handler

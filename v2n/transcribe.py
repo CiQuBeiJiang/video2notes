@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import platform
+import re
 from pathlib import Path
 
 PROMPT_ZH = "以下是一节声乐课的录音，老师用普通话讲解发声、气息、共鸣和咬字。"
@@ -57,15 +58,31 @@ def transcribe(wav: Path, model: str = "turbo", language: str = "zh",
         except ImportError as e:
             raise SystemExit("未安装转写后端：pip install mlx-whisper（Apple Silicon）或 faster-whisper") from e
         fw_model = "large-v3-turbo" if model == "turbo" else model
-        wm = WhisperModel(fw_model, device="auto", compute_type="int8")
-        it, _ = wm.transcribe(str(wav), language=language_code, initial_prompt=prompt,
-                              vad_filter=True, condition_on_previous_text=False,
-                              word_timestamps=True)
+
+        def run(device: str) -> list:
+            wm = WhisperModel(fw_model, device=device, compute_type="int8")
+            it, info = wm.transcribe(str(wav), language=language_code, initial_prompt=prompt,
+                                     vad_filter=True, condition_on_previous_text=False,
+                                     word_timestamps=True)
+            done, shown = [], -5
+            for s in it:  # decoding happens here, so this is also where a broken GPU setup fails
+                done.append(s)
+                percent = int(min(s.end / max(info.duration, 1), 1) * 100)
+                if percent >= shown + 5:
+                    shown = percent
+                    print(f"  · 语音识别 {percent}%", flush=True)
+            return done
+
+        try:
+            found = run("auto")
+        except (RuntimeError, OSError) as e:  # an NVIDIA card without the CUDA libraries installed
+            print(f"  · 显卡用不了，改用处理器识别（{str(e)[:80]}）", flush=True)
+            found = run("cpu")
         segs = [{"start": s.start, "end": s.end, "text": s.text,
                  "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob,
                  "words": [{"start": w.start, "end": w.end, "word": w.word,
                             "probability": w.probability} for w in (s.words or [])]}
-                for s in it]
+                for s in found]
 
     out = []
     for s in _split_sentences(segs):
@@ -94,7 +111,7 @@ def mark_suspects(segs: list[dict], min_conf: float = 0.55) -> list[dict]:
         reasons = []
         if s.get("conf", 1.0) < min_conf:
             reasons.append("低置信度")
-        if s.get("no_speech", 0.0) > 0.6:
+        if s.get("no_speech", 0.0) > 0.6 and s.get("conf", 1.0) < 0.8:  # faster-whisper scores whole 30 s windows
             reasons.append("可能是音乐/静音")
         if any(h in s["text"] for h in HALLUCINATIONS):
             reasons.append("疑似幻觉")
@@ -121,13 +138,14 @@ def _split_sentences(segs: list[dict], max_len: int = 40) -> list[dict]:
             continue
         meta = {"no_speech_prob": s.get("no_speech_prob")}
         cur, start, probs = "", None, []
+        limit = max_len if re.search(r"[\u3040-\u9fff]", s.get("text") or "") else max_len * 3  # Latin words are longer
         for w in words:
             if start is None:
                 start = w["start"]
             cur += w["word"]
             probs.append(float(w.get("probability", 1.0)))
             if (w["word"].strip() and w["word"].strip()[-1] in _PUNCT and len(cur.strip()) >= 6) \
-                    or len(cur.strip()) >= max_len:
+                    or len(cur.strip()) >= limit:
                 out.append({"start": start, "end": w["end"], "text": cur,
                             "conf": sum(probs) / len(probs), **meta})
                 cur, start, probs = "", None, []

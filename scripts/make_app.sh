@@ -1,10 +1,10 @@
 #!/bin/bash
-# Build a double-clickable Video2Notes.app that launches the desktop window from this checkout.
+# Build a double-clickable 课刻.app that launches the desktop window from this checkout.
 # Usage: scripts/make_app.sh [destination folder]   (default: ./dist)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${1:-$ROOT/dist}"
-APP="$DEST/Video2Notes.app"
+APP="$DEST/课刻.app"
 
 [ -x "$ROOT/.venv/bin/python" ] || { echo "找不到 $ROOT/.venv，请先按 README 安装依赖"; exit 1; }
 rm -rf "$APP"
@@ -21,12 +21,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Video2Notes</string>
-  <key>CFBundleDisplayName</key><string>Video2Notes</string>
+  <key>CFBundleName</key><string>课刻</string>
+  <key>CFBundleDisplayName</key><string>课刻</string>
   <key>CFBundleIdentifier</key><string>local.video2notes</string>
   <key>CFBundleExecutable</key><string>Video2Notes</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>0.2</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

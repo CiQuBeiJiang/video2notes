@@ -7,10 +7,8 @@ import json
 import mimetypes
 import os
 import re
-import signal
 import shutil
 import subprocess
-import sys
 import threading
 import webbrowser
 from collections import deque
@@ -22,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import study
+from .osenv import MAC, QUIET, WINDOWS, python, stop_tree, utf8_output
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = ROOT / "web"
@@ -208,7 +207,7 @@ def video_meta(video: Path) -> dict:
     result = subprocess.run([
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "json", str(video),
-    ], check=True, capture_output=True, text=True, timeout=15)
+    ], check=True, capture_output=True, text=True, timeout=15, **QUIET)
     seconds = float(json.loads(result.stdout)["format"]["duration"])
     return {"duration_seconds": seconds, "duration": _fmt_time(seconds)}
 
@@ -220,7 +219,7 @@ def video_preview(video: Path) -> bytes:
         "ffmpeg", "-v", "error", "-ss", f"{seek:.2f}", "-i", str(video),
         "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2",
         "-q:v", "3", "-f", "image2pipe", "-vcodec", "mjpeg", "-",
-    ], check=True, capture_output=True, timeout=20)
+    ], check=True, capture_output=True, timeout=20, **QUIET)
     if not result.stdout:
         raise ValueError("无法读取视频画面")
     return result.stdout
@@ -468,13 +467,13 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
 
     if source_url:
         command = [
-            sys.executable, "-m", "v2n.url_source", source_url, "-o", str(out), "-f", fmt,
+            python(), "-m", "v2n.url_source", source_url, "-o", str(out), "-f", fmt,
             "--model", model, "--lang", language, "--note-lang", note_language,
             "--backend", backend, "--profile", "auto",
         ]
     else:
         command = [
-            sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", fmt,
+            python(), str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", fmt,
             "--model", model, "--lang", language, "--note-lang", note_language,
             "--backend", backend, "--profile", "auto",
         ]
@@ -505,7 +504,7 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
 
 
 def _job_env() -> dict:
-    env = os.environ.copy()
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
     key = active_key()
     if key:  # the switcher wins over anything exported in the launching shell
         env["DEEPSEEK_API_KEY"], env["DEEPSEEK_BASE_URL"] = key["key"], key["base_url"]
@@ -549,9 +548,12 @@ class JobState:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1,
                     env=_job_env(),
-                    start_new_session=os.name != "nt",
+                    start_new_session=not WINDOWS,
+                    **QUIET,
                 )
             except Exception:
                 self.status = "failed"
@@ -621,10 +623,7 @@ class JobState:
                 return False
             self.status = "stopping"
             self.stage = "正在停止"
-            if os.name != "nt":
-                os.killpg(os.getpgid(self.process.pid), signal.SIGTERM)
-            else:
-                self.process.terminate()
+            stop_tree(self.process)
             return True
 
     def snapshot(self) -> dict:
@@ -695,6 +694,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path == "/api/config":
             self._json({
+                "platform": "mac" if MAC else "windows" if WINDOWS else "linux",
                 "api_key_configured": active_key() is not None,
                 "ffmpeg_available": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
                 "url_video_available": importlib.util.find_spec("yt_dlp") is not None,
@@ -922,6 +922,7 @@ def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServe
 
 
 def main() -> None:
+    utf8_output()
     parser = argparse.ArgumentParser(description="Video2Notes 本地操作页面")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)

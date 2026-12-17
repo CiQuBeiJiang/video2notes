@@ -6,15 +6,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .osenv import FFMPEG_HINT, QUIET
+
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, check=True, capture_output=True, text=True)
+    return subprocess.run(cmd, check=True, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", **QUIET)
 
 
 def check_ffmpeg() -> None:
     for tool in ("ffmpeg", "ffprobe"):
         if shutil.which(tool) is None:
-            raise SystemExit(f"找不到 {tool}，请先运行：brew install ffmpeg")
+            raise SystemExit(f"找不到 {tool}，请先安装：{FFMPEG_HINT}")
 
 
 def duration(video: Path) -> float:

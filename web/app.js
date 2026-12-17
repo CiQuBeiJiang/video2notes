@@ -1,5 +1,13 @@
 const $ = (id) => document.getElementById(id);
 const APP_NAME = "课刻";
+const isMac = /Mac/.test(navigator.platform);
+if (!isMac) {
+  document.documentElement.classList.add("not-mac");
+  document.querySelectorAll("[title]").forEach((el) => {
+    el.title = el.title.replace("⌃⌘S", "Ctrl+Shift+S").replace("⌘N", "Ctrl+N");
+  });
+  $("lesson-reveal").textContent = /Win/.test(navigator.platform) ? "在资源管理器中显示" : "打开所在文件夹";
+}
 
 const statusLabels = {
   idle: "空闲", running: "运行中", stopping: "正在停止",
@@ -28,7 +36,7 @@ async function request(path, options = {}) {
 }
 
 const number = (value) => new Intl.NumberFormat("zh-CN").format(value || 0);
-const fileName = (path) => path.split("/").filter(Boolean).pop() || path;
+const fileName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const assetUrl = (index, path) => "/lesson/" + index + "/" +
   String(path).split("/").map(encodeURIComponent).join("/");
 const formatTime = (seconds) => {
@@ -134,8 +142,8 @@ async function inspectSource() {
     }
     $("run-preview").src = info.thumbnail || "";
     $("privacy-text").textContent = info.kind === "video"
-      ? "公开视频会先下载到这台 Mac，再用现有流程处理"
-      : "网页正文会由这台 Mac 读取，并发送给当前文字模型整理";
+      ? "公开视频会先下载到这台电脑，再用现有流程处理"
+      : "网页正文会由这台电脑 读取，并发送给当前文字模型整理";
     return info;
   } catch (error) {
     if (version === sourceInspectVersion) {
@@ -246,7 +254,7 @@ async function loadConfig() {
     const config = await request("/api/config");
     loadKeys();
     if (!config.ffmpeg_available) {
-      $("form-message").textContent = "这台 Mac 上没找到 FFmpeg，请先安装后再处理视频。";
+      $("form-message").textContent = "这台电脑上没找到 FFmpeg，请先安装后再处理视频。";
     } else if (!config.url_video_available) {
       $("form-message").textContent = "网页文章可以使用；在线视频导入组件尚未安装。";
     }
@@ -365,7 +373,7 @@ setSidebar(localStorage.getItem("keke-sidebar-hidden") === "1");
 $("hide-sidebar").addEventListener("click", () => setSidebar(true));
 $("show-sidebar").addEventListener("click", () => setSidebar(false));
 document.addEventListener("keydown", (event) => {
-  if (event.ctrlKey && event.metaKey && event.key.toLowerCase() === "s") {
+  if (event.ctrlKey && (event.metaKey || (!isMac && event.shiftKey)) && event.key.toLowerCase() === "s") {
     event.preventDefault();
     setSidebar(!document.body.classList.contains("sidebar-hidden"));
   }
@@ -1135,7 +1143,7 @@ $("lesson-pip").addEventListener("click", openPictureInPicture);
 $("lesson-reveal").addEventListener("click", () => desktop?.reveal_lesson(selectedLesson));
 
 document.addEventListener("keydown", (event) => {
-  if (!event.metaKey) return;
+  if (!(isMac ? event.metaKey : event.ctrlKey)) return;
   if (event.key.toLowerCase() === "n") {
     event.preventDefault();
     show("new");

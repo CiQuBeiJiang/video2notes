@@ -9,7 +9,6 @@ import os
 import re
 import socket
 import subprocess
-import sys
 from functools import lru_cache
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -21,6 +20,7 @@ from urllib.request import Request, urlopen
 from dotenv import load_dotenv
 
 from . import llm, prompts
+from .osenv import QUIET, python, utf8_output
 from .usage import UsageTracker
 
 
@@ -535,7 +535,7 @@ def _forward_video(url: str, info: dict, out: Path, args) -> int:
     print("◆ 下载课程视频", flush=True)
     video, subtitle, subtitle_language = _download_video(
         url, info["title"], language=args.lang, prefer_subtitles=args.prefer_subtitles)
-    command = [sys.executable, str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", args.format,
+    command = [python(), str(ROOT / "v2n.py"), str(video), "-o", str(out), "-f", args.format,
                "--model", args.model, "--lang", args.lang, "--note-lang", args.note_lang,
                "--backend", args.backend, "--profile", args.profile]
     if subtitle:
@@ -558,7 +558,7 @@ def _forward_video(url: str, info: dict, out: Path, args) -> int:
             command.append(flag)
     if args.cue_library:
         command += ["--cue-library", args.cue_library]
-    result = subprocess.run(command, cwd=ROOT, env=os.environ.copy(), check=False)
+    result = subprocess.run(command, cwd=ROOT, env={**os.environ, "PYTHONUTF8": "1"}, check=False, **QUIET)
     if result.returncode == 0:
         path = out / "notes.json"
         notes = json.loads(path.read_text(encoding="utf-8"))
@@ -569,6 +569,7 @@ def _forward_video(url: str, info: dict, out: Path, args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_output()
     parser = argparse.ArgumentParser(description="从公开网址生成笔记")
     parser.add_argument("url")
     parser.add_argument("-o", "--out", type=Path, required=True)
