@@ -62,5 +62,9 @@ class FixTests(unittest.TestCase):
         self.assertEqual(notes["quiz"][0]["a"], "礼拜五")
         self.assertNotIn("fixed", report)
 
+    def test_a_sentence_that_starts_with_ba_is_not_an_instruction(self):
+        self.assertTrue(review.fixable("misheard", "把天数增加到28天后，在2021年资料上为0.33K。",
+                                       "把天数增加到28天后，在训练资料上为0.33K。"))
+
 if __name__ == "__main__":
     unittest.main()

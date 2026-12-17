@@ -132,7 +132,9 @@ def already_noted(text: str, ev: list[int], notes: dict) -> bool:
     return bool(near) and _covered(text, "。".join(near)) >= SAME_SOURCE
 
 
-INSTRUCTION = re.compile(r"^(把|将|改为|改成|应为|应该是|删除|Change|Replace|Delete)", re.I)
+# "把“没式”改为“没事”" is an instruction; "把考虑天数增加到 28 天后……" is a sentence.
+INSTRUCTION = re.compile(r"^(改为|改成|应为|应该是|删除|change |replace |delete )"
+                         r"|^(把|将).{0,30}(改为|改成|换成|替换为|删掉|删除)", re.I)
 
 
 def fixable(kind: str, old: str, new: str) -> bool:
