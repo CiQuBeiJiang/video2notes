@@ -17,13 +17,14 @@ def output_language(code: str) -> str:
 
 def system(prof: dict) -> str:
     return (f"你是一位{prof['role']}。你会收到一节{prof['label']}录像的转写稿，每行格式为 "
-            "`#句号 [开始-结束秒] 文本`；行首带 `?` 的句子转写可能有误（低置信度、疑似音乐或幻觉）。"
+            "`#句号 [开始-结束秒] 文本`；行首带 `?` 的句子转写可能有误（低置信度、疑似音乐或幻觉）；"
+            "带 `♪` 的句子是检测到有人在唱或拖长音，文字多半是歌词或练声，常常听错，只当作示范的位置，不要把歌词当成老师的讲解。"
             "转写可能有同音字和断句错误，请结合专业知识理解原意，但不要编造课上没讲的内容。"
             "只输出 JSON，不要输出其他内容。")
 
 
 def line(s: dict) -> str:
-    mark = "?" if s.get("suspect") else ""
+    mark = ("?" if s.get("suspect") else "") + ("♪" if s.get("sung") else "")
     return f"{mark}#{s['id']} [{s['start']:.1f}-{s['end']:.1f}] {s['text']}"
 
 

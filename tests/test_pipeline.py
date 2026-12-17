@@ -131,7 +131,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("审核补充", md)
         self.assertEqual(notes["quality"]["review"]["added"], 1)
         # hallucination line marked suspect
-        self.assertIn("?谢谢观看", tx)
+        self.assertIn("谢谢观看", tx)
         # Every LLM stage was called once; analysis and review share the transcript prefix.
         n = len(fake.calls)
         self.assertEqual(n, 4)

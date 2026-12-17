@@ -17,7 +17,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from v2n import (analyze, evidence, llm, media, organize, profile, proofread, render, review,
+from v2n import (analyze, evidence, llm, media, organize, profile, proofread, render, review, singing,
                  scenes, transcribe, vision, visual_cues)
 from v2n.usage import UsageTracker
 
@@ -144,6 +144,18 @@ def main() -> int:
     n_suspect = sum(1 for s in segs if s["suspect"])
     print(f"  · {len(segs)} 句，其中 {n_suspect} 句转写可疑")
 
+    regions = []
+    if prof.get("media", {}).get("audio_demos"):
+        def _singing():
+            wav = media.extract_audio(video, cache / "audio16k.wav")
+            try:
+                return singing.detect(wav)
+            finally:
+                wav.unlink(missing_ok=True)
+        regions = load_or(cache / "singing.json", args.force, _singing, usage, "singing")
+        n_sung = singing.tag(segs, regions)
+        print(f"  · 找到 {len(regions)} 段唱歌或拖长音，涉及 {n_sung} 句转写")
+
     step("2/9 术语校对")
     pr = proofread.proofread(
         segs, prof, cl=cl if (use_llm and not args.no_proofread) else None, model=model,
@@ -152,7 +164,7 @@ def main() -> int:
           + (f"；新学会 {'、'.join(pr['learned'])}" if pr["learned"] else ""))
     (cache / "transcript_fixed.json").write_text(json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "transcript.txt").write_text("\n".join(
-        f"[{media.fmt_ts(s['start'])}] #{s['id']} {'?' if s['suspect'] else ''}{s['text']}"
+        f"[{media.fmt_ts(s['start'])}] #{s['id']} {'?' if s['suspect'] else ''}{'♪' if s.get('sung') else ''}{s['text']}"
         + (f"    （原：{s['raw']}）" if s.get("raw") else "") for s in segs), encoding="utf-8")
     cue_hits = visual_cues.find_cues(segs, args.cue_library)
     (cache / "visual_cues.json").write_text(
@@ -170,7 +182,7 @@ def main() -> int:
     step("4/9 提取小节与要点")
     if use_llm:
         notes = analyze.extract(segs, prof, cuts, dur, cl=cl, model=model, visual_cues=cue_hits,
-                                cache_dir=llm_cache, force=redo, usage=usage,
+                                singing=regions, cache_dir=llm_cache, force=redo, usage=usage,
                                 note_language=args.note_lang)
     else:
         notes = analyze.fallback(segs, dur)
@@ -226,6 +238,9 @@ def main() -> int:
     notes["quality"] = quality
     notes["note_language"] = args.note_lang
     notes["content_profile"] = prof["name"]
+
+    if regions and (moved := singing.fit_demos(notes, regions)):
+        print(f"  · {moved} 段示范的起止已按歌声对齐")
 
     step("9/9 截取关键帧、示范音频并生成笔记")
     for i, s in enumerate(notes["sections"], 1):

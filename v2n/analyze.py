@@ -17,7 +17,7 @@ TASK = """任务：把上面这段转写整理成小节，每条内容都要注�
 镜头切换点（秒）：{scenes}
 转写中检测到的视觉提示语（选择 figure 时优先参考）：
 {cues}
-
+{singing}
 输出 JSON：
 {{
   "title": "整节课的标题（简短）",
@@ -49,7 +49,7 @@ TASK = """任务：把上面这段转写整理成小节，每条内容都要注�
 
 
 def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, *,
-            cl, model: str, visual_cues: list[dict] | None = None,
+            cl, model: str, visual_cues: list[dict] | None = None, singing: list[dict] | None = None,
             cache_dir: Path | None = None, force: bool = False,
             usage: UsageTracker | None = None, note_language: str = "zh") -> dict:
     parts = prompts.chunks(segs)
@@ -68,7 +68,10 @@ def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, 
         audio_demos = bool(prof.get("media", {}).get("audio_demos"))
         demo_hint = (prof.get("demo_hint", "值得反复看/听的示范片段") if audio_demos else
                      "必须为空数组；这类讲解课通过时间戳和关键画面回看，不单独截取音频")
-        task = TASK.format(ctx=ctx, scenes=sc or "无", cues=cue_text, granularity=granularity,
+        sung = [f"{r['start']:.0f}-{r['end']:.0f}" for r in (singing or []) if lo <= r["start"] <= hi]
+        sung_text = (f"\n按音高检测到有人在唱或拖长音的时间段（秒），选 demos 时优先参考，起止要把整段包进去；"
+                     f"有的没有转写文字：\n{'、'.join(sung)}\n") if sung and audio_demos else ""
+        task = TASK.format(ctx=ctx, singing=sung_text, scenes=sc or "无", cues=cue_text, granularity=granularity,
                            demo_hint=demo_hint,
                            figure_hint=prof.get("figure_hint", "最有代表性的画面"),
                            language_instruction=prompts.output_language(note_language),
@@ -76,7 +79,8 @@ def extract(segs: list[dict], prof: dict, scenes: list[float], duration: float, 
         print(f"  · 调用 {model} 提取（{i}/{len(parts)}）…")
         data = llm.call_json(cl, model, prompts.messages(prof, part, task), cache_dir=cache_dir,
                              force=force, usage=usage, stage="analysis",
-                             context={"part": i, "parts": len(parts)})
+                             context={"part": i, "parts": len(parts)},
+                             max_tokens=32000)  # a cut-off reply is paid for and then redone
         title = title or data.get("title", "")
         if data.get("summary"):
             summaries.append(data["summary"])

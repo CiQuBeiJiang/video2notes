@@ -70,7 +70,7 @@ def proofread(segs: list[dict], prof: dict, *, cl=None, model: str | None = None
             except (KeyError, TypeError, ValueError):
                 continue
             # Guard against rewrites: corrections must be short, term-sized edits.
-            if not wrong or len(wrong) > 8 or len(right) > 8:
+            if not wrong or len(wrong) > 8 or len(right) > 8 or seg.get("sung"):  # lyrics aren't terms
                 continue
             if _apply(seg, wrong, right, "模型"):
                 report["llm"] += 1
