@@ -3,6 +3,7 @@
 function payloadFromForm() {
   return {
     source_url: $("source-url").value.trim(),
+    title: sourceInfo?.title || "",
     video: $("video").value.trim(),
     out: $("out").value,
     format: document.querySelector('input[name="format"]:checked').value,

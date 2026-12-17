@@ -13,14 +13,13 @@ import threading
 import webbrowser
 from collections import deque
 from datetime import datetime, timezone
-from hashlib import sha256
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import study
-from .osenv import MAC, QUIET, WINDOWS, python, stop_tree, utf8_output
+from . import library, study
+from .osenv import MAC, QUIET, WINDOWS, notify, python, stop_tree, utf8_output
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = ROOT / "web"
@@ -279,9 +278,61 @@ def remember_lesson(out: Path) -> dict:
         raise ValueError("这个文件夹里没有生成好的笔记（找不到 notes.json）")
     paths = [p for p in _history_paths() if p != info["out"]]
     paths.insert(0, info["out"])
+    _save_history(paths)
+    return info
+
+
+def _save_history(paths: list[str]) -> None:
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     HISTORY.write_text(json.dumps(paths, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _lesson_folder(index: int) -> Path:
+    paths = _lesson_paths()
+    if not 0 <= index < len(paths):
+        raise ValueError("课程不存在")
+    out = Path(paths[index])
+    if STATE.status in {"running", "stopping"} and STATE.out is not None and STATE.out.resolve() == out.resolve():
+        raise ValueError("这节课正在处理，等处理完再改")
+    return out
+
+
+def rename_lesson(index: int, title: str) -> dict:
+    """New title, and the folder renamed to match; review history follows the folder."""
+    out = _lesson_folder(index)
+    notes = json.loads((out / "notes.json").read_text(encoding="utf-8"))
+    new_out = library.rename(out, title)
+    if new_out != out:
+        _save_history([str(new_out) if p == str(out) else p for p in _history_paths()])
+        with STUDY_LOCK:
+            study.move(STUDY, out, new_out, [str(q.get("q")) for q in notes.get("quiz") or []
+                                             if isinstance(q, dict) and q.get("q")])
+    info = _lesson_info(new_out)
+    assert info is not None
     return info
+
+
+def remove_lesson(index: int, to_trash: bool) -> dict:
+    """Take a lesson off the list; with to_trash, also move its folder to the Trash."""
+    out = _lesson_folder(index)
+    where = str(library.delete(out)) if to_trash else ""
+    _save_history([p for p in _history_paths() if p != str(out)])
+    return {"trashed_to": where}
+
+
+# Measured on 2026-12-17 with the default settings (off-peak prices, cheap review): five lessons
+# cost ¥0.004–0.007 per minute of video. Strict review adds about ¥0.01 per minute.
+COST_PER_MINUTE = (0.004, 0.007)
+STRICT_PER_MINUTE = 0.01
+
+
+def estimate_cost(seconds: float, *, strict: bool = False, no_llm: bool = False) -> dict:
+    minutes = max(seconds, 0) / 60
+    if no_llm or minutes <= 0:
+        return {"low": 0.0, "high": 0.0}
+    extra = STRICT_PER_MINUTE * minutes if strict else 0.0
+    low, high = (max(rate * minutes + extra, 0.01) for rate in COST_PER_MINUTE)
+    return {"low": round(low, 2), "high": round(high, 2), "peak_factor": 2}
 
 
 def list_lessons() -> list[dict]:
@@ -453,12 +504,12 @@ def build_command(payload: dict) -> tuple[list[str], Path, str]:
     out_text = str(payload.get("out") or "").strip()
     if out_text:
         out = Path(out_text).expanduser().resolve()
-    elif source_url:
-        key = sha256(source_url.encode()).hexdigest()[:12]
-        out = (ROOT / "user_data" / "notes" / f"web_{key}_notes").resolve()
     else:
-        assert video is not None
-        out = video.with_name(f"{video.stem}_notes")
+        # Making a lesson again reuses its folder and cache; a new one goes into the library.
+        known = [Path(p) for p in _history_paths()]
+        out = (library.find_existing(known, video=video, url=source_url)
+               or library.new_folder(video=video, title=str(payload.get("title") or "")))
+        out = out.expanduser().resolve()
     fmt = str(payload.get("format") or "md")
     if fmt not in {"html", "md"}:
         raise ValueError("输出格式必须是 html 或 md")
@@ -591,18 +642,30 @@ class JobState:
                 self.status = "completed"
                 self.progress = 100.0
                 self.stage = "处理完成"
+                title = self.out.name if self.out is not None else ""
                 if self.out is not None:
                     try:
-                        remember_lesson(self.out)
+                        title = remember_lesson(self.out)["title"]
                     except (OSError, ValueError):
                         pass
+                notify("笔记做好了", title or "可以打开课刻阅读了")
             else:
                 self.status = "failed"
                 self.stage = "处理失败"
+                reason = next((line.lstrip("❌ ").strip() for line in reversed(self.logs) if "❌" in line), "")
+                notify("笔记没有做完", reason or "打开课刻查看原因")
 
     def _append_log(self, text: str) -> None:
         with self.lock:
             self.logs.append(text)
+            if text.startswith("Fetching") and "files" in text and self.step_index <= 1:
+                # Whisper fetches its model here; the first time that is a 1.6 GB download.
+                # A cached model shows 100% at once and the step name comes straight back.
+                if "100%" in text:
+                    self.stage = getattr(self, "step_title", self.stage)
+                else:
+                    self.stage = "正在准备语音识别模型（第一次会下载约 1.6 GB）"
+                return
             prelude = re.match(r"\s*◆\s*(.+)", text)
             if prelude:
                 self.step_index = 0
@@ -614,7 +677,7 @@ class JobState:
                 self.steps = total
                 self.step_index = index
                 self.progress = max(self.progress, (index - 1) / total * 100)
-                self.stage = step.group(3)
+                self.stage = self.step_title = step.group(3)
             share = 100 / getattr(self, "steps", 9)
             base = (getattr(self, "step_index", 1) - 1) * share
             percent = re.search(r"(\d{1,3})%", text)
@@ -717,6 +780,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json(STATE.snapshot())
         elif path == "/api/lessons":
             self._json({"lessons": list_lessons()})
+        elif path == "/api/settings":
+            self._json({"library": str(library.root()), "default_library": str(library.DEFAULT_LIBRARY)})
+        elif path == "/api/estimate":
+            query = parse_qs(parsed.query)
+            try:
+                seconds = float((query.get("seconds") or ["0"])[0])
+            except ValueError:
+                seconds = 0.0
+            self._json(estimate_cost(seconds, strict=(query.get("strict") or ["0"])[0] == "1",
+                                     no_llm=(query.get("no_llm") or ["0"])[0] == "1"))
         elif path.startswith("/api/lesson/"):
             lesson_path = path.removeprefix("/api/lesson/")
             index, separator, resource = lesson_path.partition("/")
@@ -797,6 +870,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "status": STATE.snapshot()}, HTTPStatus.ACCEPTED)
             elif path == "/api/lessons":
                 self._json({"ok": True, "lesson": remember_lesson(Path(str(payload.get("out") or "")))})
+            elif path == "/api/lessons/rename":
+                self._json({"ok": True, "lesson": rename_lesson(int(payload.get("index", -1)),
+                                                                str(payload.get("title") or ""))})
+            elif path == "/api/lessons/remove":
+                self._json({"ok": True, **remove_lesson(int(payload.get("index", -1)),
+                                                        bool(payload.get("trash")))})
+            elif path == "/api/settings":
+                raw = str(payload.get("library") or "").strip()
+                if raw:
+                    folder = Path(raw).expanduser()
+                    if not folder.is_absolute():
+                        raise ValueError("请填完整的文件夹路径")
+                    library.save_settings(library=str(folder))
+                else:
+                    library.save_settings(library="")
+                self._json({"ok": True, "library": str(library.root())})
             elif path == "/api/study/grade":
                 cid = str(payload.get("id") or "")
                 if cid not in {c["id"] for c in study_overview()["cards"]}:

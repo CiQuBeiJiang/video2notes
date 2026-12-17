@@ -51,6 +51,7 @@ async function inspectSource() {
       ? (info.duration || "在线视频") + (info.has_subtitles ? " · 有人工字幕" : " · 需语音识别")
       : "网页文章 · " + number(info.characters) + " 字";
     $("run-filename").textContent = info.title;
+    updateEstimate(info.kind === "video" ? info.duration_seconds : 0);
     $("source-card-title").textContent = info.title;
     $("source-card-site").textContent = info.site || (info.kind === "video" ? "公开视频" : "网页文章");
     const thumbnail = $("source-thumbnail");
@@ -99,6 +100,7 @@ async function renderVideo() {
     $("video-preview").removeAttribute("src");
     $("run-preview").removeAttribute("src");
     $("video-duration").textContent = "";
+    updateEstimate(0);
     $("video-duration-player").textContent = "--:--";
     showEmptySource();
     return;
@@ -116,6 +118,7 @@ async function renderVideo() {
     const meta = await request("/api/video-meta?path=" + encodeURIComponent(path));
     if (version !== previewVersion) return;
     $("video-duration").textContent = meta.duration;
+    updateEstimate(meta.duration_seconds);
     $("video-duration-player").textContent = meta.duration;
     $("run-time").textContent = meta.duration;
   } catch {

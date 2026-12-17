@@ -55,6 +55,20 @@ def cards(lessons: list[tuple[Path, dict]], store: dict, today: date | None = No
     return sorted(out, key=lambda c: (order[c["state"]], c["due"]))
 
 
+def move(path: Path, old_out: Path | str, new_out: Path | str, questions: list[str]) -> int:
+    """A renamed lesson folder keeps its review history (card ids include the folder)."""
+    store = load(path)
+    moved = 0
+    for q in questions:
+        old, new = card_id(old_out, q), card_id(new_out, q)
+        if old in store and new not in store:
+            store[new] = store.pop(old)
+            moved += 1
+    if moved:
+        _save(path, store)
+    return moved
+
+
 def grade(path: Path, cid: str, remembered: bool, today: date | None = None) -> dict:
     now = today or date.today()
     store = load(path)

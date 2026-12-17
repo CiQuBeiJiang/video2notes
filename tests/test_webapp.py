@@ -44,7 +44,8 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("https://example.com/course", command)
         self.assertIn("--prefer-subtitles", command)
         self.assertEqual(command[command.index("--note-lang") + 1], "zh")
-        self.assertTrue(out.name.endswith("_notes"))
+        from v2n import library
+        self.assertEqual(out.parent, library.root().resolve())
 
     def test_build_command_requires_a_source(self):
         with self.assertRaisesRegex(ValueError, "课程网址"):

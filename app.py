@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import json
 import threading
+import time
+from datetime import date
 from pathlib import Path
 
 import webview
 
-from v2n.osenv import MAC, open_path, reveal, utf8_output
-from v2n.webapp import STATE, anki_export, list_lessons, make_server, remember_lesson
+from v2n import library
+from v2n.osenv import MAC, notify, open_path, reveal, utf8_output
+from v2n.webapp import STATE, anki_export, list_lessons, make_server, remember_lesson, study_overview
 
 VIDEO_TYPES = ("视频文件 (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm)", "所有文件 (*.*)")
 APP_NAME = "课刻"
@@ -93,7 +96,21 @@ class Api:
         lessons = list_lessons()
         if not 0 <= index < len(lessons):
             return False
-        open_path(Path(lessons[index]["out"]))
+        reveal(Path(lessons[index]["out"]))
+        return True
+
+    def pick_library(self) -> str | None:
+        return self.pick_folder()
+
+    def quit_app(self) -> bool:
+        """Chosen in the close dialog: stop the job and really close."""
+        STATE.stop()
+        self.allow_close = True
+        self.window.destroy()
+        return True
+
+    def minimize_app(self) -> bool:
+        self.window.minimize()
         return True
 
     def open_video(self, index: int, seconds: float = 0) -> bool:
@@ -140,10 +157,35 @@ def main() -> None:
         api.window.events.loaded.wait()
         _accept_drops(api.window)
 
+    def on_closing():
+        # Closing the window stops the job, so ask first while one is running. Returning False
+        # keeps the window; the page shows the choice (quit / minimise / cancel).
+        if getattr(api, "allow_close", False) or STATE.status not in {"running", "stopping"}:
+            return True
+        threading.Thread(target=lambda: api.window.evaluate_js("askBeforeClose()"), daemon=True).start()
+        return False
+
+    def remind_reviews():
+        # Once a day, and only if something is due: a notification that review questions wait.
+        time.sleep(20)
+        while True:
+            today = date.today().isoformat()
+            try:
+                due = study_overview()["due"]
+            except Exception:  # never let a bad file stop the window
+                due = 0
+            if due and library.settings().get("review_notice") != today:
+                notify("今天有复习题", f"{due} 道题到了该复习的时候，打开课刻 →「复习」")
+                library.save_settings(review_notice=today)
+            time.sleep(3 * 3600)
+
+    threading.Thread(target=remind_reviews, daemon=True).start()
+
     def on_closed():
         STATE.stop()  # don't leave a transcription running after the window is gone
         server.shutdown()
 
+    api.window.events.closing += on_closing
     api.window.events.closed += on_closed
     webview.start(after_start)
 
