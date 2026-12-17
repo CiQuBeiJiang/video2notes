@@ -19,6 +19,12 @@
           <span>新笔记</span>
           <i id="nav-running" class="running-dot" hidden></i>
         </button>
+        <button id="nav-study" class="library-new" type="button">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5.5" width="11" height="11" rx="2"/><path d="M6.5 3.5H15a2 2 0 0 1 2 2V14M6 11l2 2 3.5-4"/></svg>
+          <span>复习</span>
+          <b id="study-badge" class="nav-badge" hidden></b>
+        </button>
+        <label class="library-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5"/><path d="m13 13 3.5 3.5"/></svg><input id="search-input" type="search" placeholder="搜索所有课" aria-label="搜索所有课" autocomplete="off"></label>
         <h2>做过的课</h2>
         <ul id="lessons" class="lesson-list"></ul>
         <p id="lessons-empty" class="library-empty">做完的课程会出现在这里。</p>
@@ -179,6 +185,27 @@
         <details class="log"><summary>详细日志</summary><pre id="logs" aria-live="off">还没有日志。</pre></details>
       </section>
 
+      <section id="view-study" class="view view-study" hidden>
+        <header class="page-heading study-heading">
+          <div><h1 id="study-title">复习</h1><p id="study-summary"></p></div>
+          <div class="lesson-actions">
+            <button id="study-export" class="button" type="button">导出到 Anki</button>
+          </div>
+        </header>
+        <div class="segmented study-filter" role="radiogroup" aria-label="复习范围">
+          <label><input type="radio" name="study-filter" value="today" checked><span>今天要复习</span></label>
+          <label><input type="radio" name="study-filter" value="wrong"><span>错题</span></label>
+          <label><input type="radio" name="study-filter" value="all"><span>全部题目</span></label>
+        </div>
+        <div id="study-card" class="study-card" aria-live="polite"></div>
+        <p id="study-message" class="message" role="status"></p>
+      </section>
+
+      <section id="view-search" class="view view-search" hidden>
+        <header class="page-heading"><h1 id="search-title">搜索</h1><p id="search-summary"></p></header>
+        <div id="search-results" class="search-results"></div>
+      </section>
+
       <section id="view-lesson" class="view view-lesson" hidden>
         <header class="lesson-header">
           <div><h1 id="lesson-title"></h1><p><span id="lesson-meta"></span><span id="lesson-audit" class="audit-ok" hidden>审核通过</span></p></div>
@@ -240,5 +267,6 @@
     </form>
   </dialog>
   <script src="/app.js"></script>
+  <script src="/study.js"></script>
 </body>
 </html>

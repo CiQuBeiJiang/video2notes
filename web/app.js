@@ -53,13 +53,14 @@ function setTitle(text) {
 
 function show(next) {
   view = next;
-  for (const name of ["new", "run", "lesson"]) $("view-" + name).hidden = name !== next;
-  $("nav-new").classList.toggle("selected", next !== "lesson");
+  for (const name of ["new", "run", "lesson", "study", "search"]) $("view-" + name).hidden = name !== next;
+  $("nav-new").classList.toggle("selected", next === "new" || next === "run");
+  $("nav-study").classList.toggle("selected", next === "study");
   document.querySelectorAll("#lessons button").forEach((button, index) => {
     button.classList.toggle("selected", next === "lesson" && index === selectedLesson);
   });
   setTitle(next === "lesson" ? (lessons[selectedLesson]?.title || "课程笔记")
-    : next === "run" ? "正在生成笔记" : "新笔记");
+    : { run: "正在生成笔记", study: "复习", search: "搜索" }[next] || "新笔记");
 }
 
 function goHome() {
@@ -590,6 +591,7 @@ async function loadLessons() {
   }));
   $("lessons-empty").hidden = lessons.length > 0;
   if (view === "lesson") show("lesson");
+  window.refreshStudyBadge?.();
 }
 
 function lessonMeta(lesson) {
@@ -903,6 +905,12 @@ function reviewBlock(lesson) {
       (q.flags || []).forEach((f) => reviewNotes.push({ where: "自测", text: q.q, flag: f, at: null }));
       block.append(d);
     });
+    const start = document.createElement("button");
+    start.type = "button";
+    start.className = "button quiz-start";
+    start.textContent = "开始自测，并记录掌握情况";
+    start.addEventListener("click", () => window.openStudy(selectedLesson));
+    block.append(start);
     parts.push(block);
   }
   if (!parts.length) return null;

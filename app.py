@@ -13,7 +13,7 @@ from pathlib import Path
 
 import webview
 
-from v2n.webapp import STATE, list_lessons, make_server, remember_lesson
+from v2n.webapp import STATE, anki_export, list_lessons, make_server, remember_lesson
 
 VIDEO_TYPES = ("视频文件 (*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm)", "所有文件 (*.*)")
 APP_NAME = "课刻"
@@ -63,6 +63,19 @@ class Api:
             return remember_lesson(Path(paths[0]))
         except ValueError as exc:
             return {"error": str(exc)}
+
+    def save_anki(self, lesson: int | None = None) -> dict:
+        """Save the quiz questions as a text file Anki can import."""
+        try:
+            text = anki_export(lesson)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        picked = self.window.create_file_dialog(webview.FileDialog.SAVE, save_filename="课刻自测题.txt")
+        if not picked:
+            return {"cancelled": True}
+        path = Path(picked if isinstance(picked, str) else picked[0])
+        path.write_text(text, encoding="utf-8")
+        return {"path": str(path)}
 
     def open_lesson(self, index: int, fmt: str = "") -> bool:
         lessons = list_lessons()

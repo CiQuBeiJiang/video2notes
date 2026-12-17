@@ -21,10 +21,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from . import study
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = ROOT / "web"
 HISTORY = ROOT / "user_data" / "history.json"
+STUDY = ROOT / "user_data" / "study.json"
+STUDY_LOCK = threading.Lock()
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}
 
 
@@ -130,7 +133,7 @@ def _glossary_terms() -> list[str]:
 
 
 def lesson_detail(index: int) -> dict:
-    paths = _history_paths()
+    paths = _lesson_paths()
     if not 0 <= index < len(paths):
         raise ValueError("课程不存在")
     out = Path(paths[index]).expanduser().resolve()
@@ -231,6 +234,40 @@ def _history_paths() -> list[str]:
         return []
 
 
+def _open_lessons() -> list[tuple[Path, dict]]:
+    """Remembered lessons that can be read now, in sidebar order. Every lesson index in the API
+    refers to this list, so a moved or deleted folder can't shift the others."""
+    lessons = []
+    for p in _history_paths():
+        try:
+            notes = json.loads((Path(p) / "notes.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(notes, dict):
+            lessons.append((Path(p), notes))
+    return lessons
+
+
+def _lesson_paths() -> list[str]:
+    return [str(p) for p, _ in _open_lessons()]
+
+
+def study_overview(lesson: int | None = None) -> dict:
+    cards = study.cards(_open_lessons(), study.load(STUDY))
+    if lesson is not None:
+        cards = [c for c in cards if c["lesson"] == lesson]
+    return {"cards": cards, "due": sum(c["state"] in {"wrong", "due"} for c in cards),
+            "new": sum(c["state"] == "new" for c in cards),
+            "wrong": sum(c["state"] == "wrong" for c in cards)}
+
+
+def anki_export(lesson: int | None = None) -> str:
+    cards = study_overview(lesson)["cards"]
+    if not cards:
+        raise ValueError("还没有自测题可以导出")
+    return study.anki_text(cards)
+
+
 def remember_lesson(out: Path) -> dict:
     info = _lesson_info(out.expanduser().resolve())
     if info is None:
@@ -243,7 +280,7 @@ def remember_lesson(out: Path) -> dict:
 
 
 def list_lessons() -> list[dict]:
-    lessons = [_lesson_info(Path(p)) for p in _history_paths()]
+    lessons = [_lesson_info(Path(p)) for p in _lesson_paths()]
     return [x for x in lessons if x]
 
 
@@ -676,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             if separator and resource == "video":
-                paths = _history_paths()
+                paths = _lesson_paths()
                 if int(index) >= len(paths):
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
@@ -692,6 +729,19 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
             else:
                 self.send_error(HTTPStatus.NOT_FOUND)
+        elif path == "/api/study":
+            raw = (parse_qs(parsed.query).get("lesson") or [""])[0]
+            self._json(study_overview(int(raw) if raw.isdigit() else None))
+        elif path == "/api/study/anki.txt":
+            raw = (parse_qs(parsed.query).get("lesson") or [""])[0]
+            try:
+                self._send_bytes(anki_export(int(raw) if raw.isdigit() else None).encode("utf-8"),
+                                 "text/plain; charset=utf-8")
+            except ValueError as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        elif path == "/api/search":
+            query = (parse_qs(parsed.query).get("q") or [""])[0][:100]
+            self._json({"results": study.search(_open_lessons(), query)})
         elif path == "/api/source-info":
             try:
                 from .url_source import inspect_source
@@ -715,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/lesson/"):
             # /lesson/<n>/<file>: a file from the n-th remembered lesson
             index, _, rest = path[len("/lesson/"):].partition("/")
-            paths = _history_paths()
+            paths = _lesson_paths()
             if not index.isdigit() or int(index) >= len(paths):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
@@ -736,6 +786,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "status": STATE.snapshot()}, HTTPStatus.ACCEPTED)
             elif path == "/api/lessons":
                 self._json({"ok": True, "lesson": remember_lesson(Path(str(payload.get("out") or "")))})
+            elif path == "/api/study/grade":
+                cid = str(payload.get("id") or "")
+                if cid not in {c["id"] for c in study_overview()["cards"]}:
+                    raise ValueError("没有找到这道题，可能笔记重新生成过")
+                with STUDY_LOCK:
+                    study.grade(STUDY, cid, bool(payload.get("remembered")))
+                self._json({"ok": True})
             elif path == "/api/stop":
                 self._json({"ok": STATE.stop()})
             elif path == "/api/key":  # kept for older pages: add + activate

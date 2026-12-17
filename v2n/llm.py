@@ -21,7 +21,8 @@ def client():
     key = os.getenv("DEEPSEEK_API_KEY")
     if not key:
         raise SystemExit("缺少 DEEPSEEK_API_KEY：请复制 .env.example 为 .env 并填入 key，或用 --no-llm 跳过分析")
-    return OpenAI(api_key=key, base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
+    return OpenAI(api_key=key, base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+                  timeout=300, max_retries=2)  # the default waits 10 minutes per try on a stuck call
 
 
 def _models(cl) -> list[str]:
