@@ -145,14 +145,15 @@ def lesson_detail(index: int) -> dict:
     if info is None:
         raise ValueError("课程笔记不存在")
     notes = json.loads((out / "notes.json").read_text(encoding="utf-8"))
-    from .render import _flag_text
+    from .render import _english, _flag_text
+    english = _english(notes)
 
     def item(it) -> dict:
         if not isinstance(it, dict):
             return {"text": str(it), "at": None, "flags": []}
         return {"text": str(it.get("text") or ""),
                 "at": float(it["at"]) if it.get("at") is not None else None,
-                "flags": [_flag_text(f) for f in it.get("flags") or [] if isinstance(f, dict)]}
+                "flags": [_flag_text(f, english) for f in it.get("flags") or [] if isinstance(f, dict)]}
 
     sections = []
     for section in notes.get("sections") or []:
@@ -193,7 +194,7 @@ def lesson_detail(index: int) -> dict:
         "homework": [item(x) for x in notes.get("homework") or []],
         "practice": [item(x) for x in notes.get("practice") or []],
         "quiz": [{"q": str(q.get("q") or ""), "a": str(q.get("a") or ""),
-                  "flags": [_flag_text(f) for f in q.get("flags") or [] if isinstance(f, dict)]}
+                  "flags": [_flag_text(f, english) for f in q.get("flags") or [] if isinstance(f, dict)]}
                  for q in notes.get("quiz") or [] if isinstance(q, dict)],
         "one_liner": str(notes.get("one_liner") or ""),
         "chapters_detail": safe_chapters,

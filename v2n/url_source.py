@@ -340,6 +340,9 @@ def subtitle_segments(path: Path) -> list[dict]:
             for i, item in enumerate(merged)]
 
 
+TRANSIENT = re.compile(r"HTTP Error (403|429|502|503)|timed out", re.I)
+
+
 def _download_video(url: str, title: str, *, language: str = "auto",
                     prefer_subtitles: bool = True) -> tuple[Path, Path | None, str]:
     try:
@@ -391,13 +394,16 @@ def _download_video(url: str, title: str, *, language: str = "auto",
         except Exception as exc:  # yt-dlp has site-specific exception subclasses
             # YouTube sometimes answers 403 to one download link and not the next; a fresh
             # extraction usually works. Anything else (login, paywall) won't change on retry.
-            transient = any(code in str(exc) for code in ("403", "429", "502", "503", "timed out"))
+            # Match the status, not any "503" in a video id or URL.
+            transient = bool(TRANSIENT.search(str(exc)))
             if transient and attempt < 2:
                 print(f"  · 下载被拒绝，{3 * (attempt + 1)} 秒后重试（{attempt + 1}/2）", flush=True)
                 time.sleep(3 * (attempt + 1))
                 continue
             if transient:
-                raise ValueError("视频网站暂时拒绝下载，过几分钟再试一次") from exc
+                # A 403 that survives three tries is usually a login, age or region limit.
+                raise ValueError("视频网站拒绝下载。如果过几分钟再试还是不行，多半是这个视频需要登录、"
+                                 "有年龄或地区限制，暂时没法导入") from exc
             raise ValueError("无法下载这个视频；登录、付费或加密课程暂不支持") from exc
     candidates = [prepared.with_suffix(".mp4"), prepared, *folder.glob(f"{stem}.*")]
     video = next((p for p in candidates if p.is_file() and p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}), None)

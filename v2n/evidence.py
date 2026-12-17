@@ -63,11 +63,14 @@ def check(notes: dict, segs: list[dict], min_overlap: float = 0.12, slack: float
             continue
         it["at"] = ev[0]["start"]
         it["quote"] = " ".join(s["text"] for s in ev)[:160]
+        # A review fix of a misheard word no longer matches the (still misheard) transcript;
+        # judge the citation by what the item said before the fix.
+        said = next((f["fixed_from"] for f in it["flags"] if f.get("fixed_from")), it["text"])
         outside = all(s["end"] < sec["start"] - slack or s["start"] > sec["end"] + slack for s in ev)
-        translated = cross_language(it["text"], it["quote"])
+        translated = cross_language(said, it["quote"])
         if translated:
             stats["cross_language_skipped"] += 1
-        if outside or (not translated and overlap(it["text"], it["quote"]) < min_overlap):
+        if outside or (not translated and overlap(said, it["quote"]) < min_overlap):
             flag(it, "weak_evidence", "引用的原句和这条内容对不上")
             stats["weak_evidence"] += 1
         bad = [s for s in ev if s.get("suspect")]

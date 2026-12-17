@@ -64,12 +64,13 @@ def _pflags(p) -> list:
     return p.get("flags", []) if isinstance(p, dict) else []
 
 
-def _flag_text(f: dict) -> str:
+def _flag_text(f: dict, english: bool = False) -> str:
     t = f["note"]
     if f.get("fixed_from"):
-        t += f"；已按原话改正，原来写的是：{f['fixed_from']}"
+        t += (f"; corrected to match the teacher, originally: {f['fixed_from']}" if english
+              else f"；已按原话改正，原来写的是：{f['fixed_from']}")
     elif f.get("suggest"):
-        t += f"；建议：{f['suggest']}"
+        t += f"; suggested: {f['suggest']}" if english else f"；建议：{f['suggest']}"
     return t
 
 
@@ -182,7 +183,7 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
                     ts = f" 〔{fmt_ts(it['at'])}〕" if "at" in it else ""
                     L.append(f"- {it['text']}{ts}")
                     for f in it["flags"]:
-                        L.append(f"  - 🔍 {_flag_text(f)}")
+                        L.append(f"  - 🔍 {_flag_text(f, english)}")
                 L.append("")
             if s.get("demos"):
                 L += [f"**🔊 {'Demonstrations' if english else '示范'}**", ""]
@@ -202,12 +203,12 @@ def write_markdown(notes: dict, out: Path, video: Path, prof: dict | None = None
             L += [f"### {head}", ""]
             for p in notes[key]:
                 L.append(f"- [ ] {_ptext(p)}")
-                L += [f"  - 🔍 {_flag_text(f)}" for f in _pflags(p)]
+                L += [f"  - 🔍 {_flag_text(f, english)}" for f in _pflags(p)]
             L.append("")
         if notes.get("quiz"):
             L += ["### " + ("Self-check" if english else "自测题"), ""]
             for i, q in enumerate(notes["quiz"], 1):
-                L += [f"{i}. {q['q']}", ""] + [f"   - 🔍 {_flag_text(f)}" for f in _pflags(q)] + [
+                L += [f"{i}. {q['q']}", ""] + [f"   - 🔍 {_flag_text(f, english)}" for f in _pflags(q)] + [
                     f"   <details><summary>{'Answer' if english else '答案'}</summary>{q['a']}</details>", ""]
 
     qual = _quality(notes)
@@ -266,7 +267,7 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
                 lis = []
                 for it in s[kind]:
                     ts = " " + ts_link(it["at"], it.get("quote", "")) if "at" in it else ""
-                    flags = "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in it["flags"])
+                    flags = "".join(f'<div class="flag">🔍 {e(_flag_text(f, english))}</div>' for f in it["flags"])
                     lis.append(f"<li>{e(it['text'])}{ts}{flags}</li>")
                 h.append(f'<h4 class="{kind}">{e(labels[kind])}</h4><ul>{"".join(lis)}</ul>')
             if s.get("demos"):
@@ -286,11 +287,11 @@ def write_html(notes: dict, out: Path, video: Path, prof: dict | None = None,
                 continue
             r.append(f"<h4>{head}</h4><ul class='check'>" + "".join(
                 f"<li><label><input type='checkbox'> {e(_ptext(p))}</label>"
-                + "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in _pflags(p)) + "</li>"
+                + "".join(f'<div class="flag">🔍 {e(_flag_text(f, english))}</div>' for f in _pflags(p)) + "</li>"
                 for p in notes[key]) + "</ul>")
         if notes.get("quiz"):
             r.append(f'<h4>{"Self-check" if english else "自测题"}</h4><ol>' + "".join(
-                f"<li>{e(q['q'])}" + "".join(f'<div class="flag">🔍 {e(_flag_text(f))}</div>' for f in _pflags(q))
+                f"<li>{e(q['q'])}" + "".join(f'<div class="flag">🔍 {e(_flag_text(f, english))}</div>' for f in _pflags(q))
                 + f"<details><summary>{'Answer' if english else '答案'}</summary>{e(q['a'])}</details></li>"
                 for q in notes["quiz"]) + "</ol>")
         r.append("</section>")

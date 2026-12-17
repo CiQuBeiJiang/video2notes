@@ -51,8 +51,13 @@ class DownloadRetryTests(unittest.TestCase):
             self._download([RuntimeError("Sign in to confirm your age")])
         self.assertEqual(FakeLoader.calls, 1)
 
+    def test_a_video_id_with_503_in_it_is_not_a_server_error(self):
+        with self.assertRaisesRegex(ValueError, "登录"):
+            self._download([RuntimeError("ERROR: [BiliBili] BV1xx503yy: login required")])
+        self.assertEqual(FakeLoader.calls, 1)
+
     def test_gives_up_after_three_tries(self):
-        with self.assertRaisesRegex(ValueError, "暂时拒绝"):
+        with self.assertRaisesRegex(ValueError, "拒绝下载"):
             self._download([RuntimeError("HTTP Error 403")] * 3)
         self.assertEqual(FakeLoader.calls, 3)
 

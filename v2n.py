@@ -228,6 +228,11 @@ def main() -> int:
         review_model = llm.pick_review_model(cl, model, strict=args.strict_review)
         rv = review.review(notes, segs, prof, cl=cl, model=review_model, cache_dir=llm_cache,
                            force=redo, usage=usage, note_language=args.note_lang)
+        if rv.get("fixes"):
+            n_derived = review.propagate(notes, rv, cl=cl, model=review_model, cache_dir=llm_cache,
+                                         force=redo, usage=usage, note_language=args.note_lang)
+            if n_derived:
+                print(f"  · 摘要和自测题里跟着改了 {n_derived} 处")
         quality["review"] = rv
         print(f"  · 标记 {len(rv['issues'])} 条（其中改正 {rv.get('fixed', 0)} 条），补充 {rv['added']} 条（审核模型：{review_model}）")
     else:

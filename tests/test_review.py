@@ -74,5 +74,52 @@ class FixTests(unittest.TestCase):
         self.assertTrue(review.fixable("misheard", "把天数增加到28天后，在2021年资料上为0.33K。",
                                        "把天数增加到28天后，在训练资料上为0.33K。"))
 
+
+class SaferFixTests(unittest.TestCase):
+    def test_an_invented_number_is_not_written_into_the_notes(self):
+        self.assertFalse(review.fixable("distorted", "吸气时肩膀不要耸起来。",
+                                        "吸气时肩膀不要耸起来，每天练习 30 分钟。"))
+        self.assertTrue(review.fixable("distorted", "吸气时肩膀不要耸起来，练 3 分钟。",
+                                       "吸气时肩膀要放松，练 3 分钟。"))
+        self.assertTrue(review.fixable("misheard", "误差约 0.33K。", "训练资料上误差约 0.33K。"))
+
+    def test_a_rewrite_that_shares_little_with_the_item_is_only_suggested(self):
+        self.assertFalse(review.fixable("distorted", "大O表示下界，Ω表示上界。",
+                                        "老师接着讨论了word RAM模型和常数时间操作的具体定义。"))
+
+    def test_english_instructions_are_not_sentences(self):
+        self.assertFalse(review.fixable("misheard", "Breathe from the chest.",
+                                        "Should be: breathe from the diaphragm."))
+
+    def test_a_second_fix_keeps_the_first_wording(self):
+        notes = FixTests()._notes()
+        report = {"issues": [], "added": 0}
+        apply(notes, {"issues": [
+            {"id": "s1.p1", "type": "distorted", "note": "n", "suggest": "大O表示上界，Ω表示上界。"},
+            {"id": "s1.p1", "type": "misheard", "note": "n", "suggest": "大O表示上界，Ω表示下界。"}]}, [], report)
+        item = notes["sections"][0]["points"][0]
+        self.assertEqual(item["text"], "大O表示上界，Ω表示下界。")
+        self.assertEqual([f["fixed_from"] for f in item["flags"]], ["大O表示下界，Ω表示上界。"] * 2)
+
+    def test_summary_and_quiz_follow_a_correction(self):
+        notes = FixTests()._notes()
+        notes["summary_points"] = ["大O表示下界。", "无关的一条"]
+        report = {"issues": [], "added": 0, "fixes": [{"id": "s1.p1", "old": "大O表示下界", "new": "大O表示上界"}]}
+        reply = {"updates": [{"id": "summary.1", "text": "大O表示上界。"},
+                             {"id": "quiz.1", "text": "上界"}, {"id": "nope", "text": "x"}]}
+        from unittest import mock
+        with mock.patch("v2n.review.llm.call_json", return_value=reply):
+            changed = review.propagate(notes, report, cl=None, model="m")
+        self.assertEqual(changed, 2)
+        self.assertEqual(notes["summary_points"], ["大O表示上界。", "无关的一条"])
+        self.assertEqual(notes["quiz"][0]["a"], "上界")
+        self.assertEqual(notes["quiz"][0]["flags"][0]["fixed_from"], "礼拜五")
+
+    def test_nothing_to_propagate_makes_no_call(self):
+        from unittest import mock
+        with mock.patch("v2n.review.llm.call_json") as call:
+            self.assertEqual(review.propagate(FixTests()._notes(), {"issues": []}, cl=None, model="m"), 0)
+        call.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

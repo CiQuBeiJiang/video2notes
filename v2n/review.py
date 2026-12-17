@@ -1,8 +1,11 @@
 """Step 3: review the notes against the transcript — one call per transcript chunk, not per item.
 
-The reply lists only problems, so it is short. Problems become flags (and optional suggested
-wording) shown next to the item; nothing is deleted automatically. Missed key points are added
-and marked as added by the review.
+The reply lists only problems, so it is short. Problems become flags listed in the review log.
+Where the notes misreport the teacher (distorted, misheard) the item is rewritten with the
+reviewer's version, keeping the old wording in the flag (`fixed_from`); the summary, homework,
+practice and quiz written from the old wording are then brought in line (`propagate`). Where the
+teacher said something wrong (contradiction) the item keeps the teacher's words plus a suggestion.
+Missed key points are added and marked as added by the review.
 """
 from __future__ import annotations
 
@@ -133,21 +136,41 @@ def already_noted(text: str, ev: list[int], notes: dict) -> bool:
 
 
 # "把“没式”改为“没事”" is an instruction; "把考虑天数增加到 28 天后……" is a sentence.
-INSTRUCTION = re.compile(r"^(改为|改成|应为|应该是|删除|change |replace |delete )"
-                         r"|^(把|将).{0,30}(改为|改成|换成|替换为|删掉|删除)", re.I)
+INSTRUCTION = re.compile(r"^(改为|改成|删除|change |replace |delete |should be|use )"
+                         r"|^(把|将).{0,30}(改为|改成|换成|替换为|删掉|删除)"
+                         r"|^(it )?should (say|read|be)", re.I)
 
 
-def fixable(kind: str, old: str, new: str) -> bool:
+def _grams(text: str) -> set[str]:
+    text = re.sub(r"\s+", "", text.lower())
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+(?:\.\d+)?", text))
+
+
+def fixable(kind: str, old: str, new: str, said: str = "") -> bool:
     """Replace the item's text with the reviewer's version? Only where the notes misreport the
     teacher (not where the teacher is wrong), and only when it is a whole rewritten item,
-    not an instruction ("把 A 改为 B") or a fragment that would drop the rest of the item."""
-    return (kind in ("distorted", "misheard") and bool(new) and new != old and not INSTRUCTION.match(new)
-            and len(new) >= 0.6 * len(old))
+    not an instruction ("把 A 改为 B") or a fragment that would drop the rest of the item.
+    `said` is what the teacher said around the item: a number in the new wording must come from
+    there or from the old wording, so a made-up "每天练 30 分钟" can't get in."""
+    if kind not in ("distorted", "misheard") or not new or new == old or INSTRUCTION.match(new):
+        return False
+    # A correction fixes a word or a direction; it doesn't drop half the item or turn it into
+    # something else, and it keeps much of the wording.
+    if _numbers(new) - _numbers(old) - _numbers(said):
+        return False
+    a = _grams(old)
+    kept = len(a & _grams(new)) / len(a) if a else 0
+    return 0.6 * len(old) <= len(new) <= 2 * len(old) + 20 and kept >= 0.35
 
 
 def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
     items = {it["id"]: it for _s, _k, it in iter_items(notes) if "id" in it}
     in_sections = set(items)
+    by_id = {s["id"]: s for s in segs}
     extra = (notes.get("homework") or []) + (notes.get("practice") or []) + (notes.get("quiz") or [])
     items.update({x["id"]: x for x in extra if isinstance(x, dict) and "id" in x})
     for issue in data.get("issues") or []:
@@ -158,11 +181,15 @@ def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
         note = str(issue.get("note") or TYPES[kind]).strip()
         flag = {"type": f"review_{kind}", "note": f"{TYPES[kind]}：{note}" if note != TYPES[kind] else note}
         suggest = str(issue.get("suggest") or "").strip()
-        if it["id"] in in_sections and fixable(kind, it["text"], suggest):
+        near = [s["text"] for s in segs if it.get("ev") and any(
+            abs(s["start"] - by_id[e]["start"]) <= 90 for e in it["ev"] if e in by_id)]
+        if it["id"] in in_sections and fixable(kind, it["text"], suggest, " ".join(near)):
             # A wrong sentence left in the notes gets learned, even with a warning at the end, so
             # take the reviewer's version (right in all 20 planted cases) and keep the old one.
             # A contradiction is what the teacher really said: that stays, with the suggestion.
-            flag["fixed_from"] = it["text"]
+            first = next((f["fixed_from"] for f in it["flags"] if f.get("fixed_from")), it["text"])
+            flag["fixed_from"] = first  # a second fix still shows what the notes first said
+            report.setdefault("fixes", []).append({"id": it["id"], "old": it["text"], "new": suggest})
             it["text"] = suggest
             report["fixed"] = report.get("fixed", 0) + 1
         elif suggest:
@@ -170,7 +197,6 @@ def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
         it["flags"].append(flag)
         report["issues"].append({"id": it["id"], "type": kind, "note": note})
 
-    by_id = {s["id"]: s for s in segs}
     for miss in data.get("missing") or []:
         try:
             si = int(miss["section"])
@@ -190,3 +216,72 @@ def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
         sec[kind].append({"id": f"s{si}.r{report['added'] + 1}", "text": text, "ev": ev,
                           "flags": [{"type": "review_added", "note": "审核补充：初稿漏掉的内容"}]})
         report["added"] += 1
+
+
+DERIVED_TASK = """下面几条笔记要点已经按老师原话改正（旧 → 新）。课程摘要、作业、练习和自测题是根据旧写法生成的，
+请找出其中仍然沿用旧错误的条目，按改正后的意思改写；没沿用错误的不要动，也不要加新内容。
+{language_instruction}
+只输出 JSON：{{"updates": [{{"id": "条目编号", "text": "改好后的完整内容（自测题写答案）"}}]}}
+
+改正：
+{fixes}
+
+条目：
+{derived}"""
+
+
+def _derived(notes: dict) -> dict[str, tuple[dict | list, object]]:
+    """Everything written from the items: id → (container, key) so it can be replaced in place."""
+    out: dict[str, tuple] = {}
+    if notes.get("one_liner"):
+        out["one_liner"] = (notes, "one_liner")
+    for i, _p in enumerate(notes.get("summary_points") or []):
+        out[f"summary.{i + 1}"] = (notes["summary_points"], i)
+    for key in ("homework", "practice"):
+        for x in notes.get(key) or []:
+            if isinstance(x, dict) and x.get("id"):
+                out[x["id"]] = (x, "text")
+    for q in notes.get("quiz") or []:
+        if isinstance(q, dict) and q.get("id"):
+            out[q["id"]] = (q, "a")
+    return out
+
+
+def propagate(notes: dict, report: dict, *, cl, model: str, cache_dir: Path | None = None,
+              force: bool = False, usage: UsageTracker | None = None, note_language: str = "zh") -> int:
+    """After items were corrected, fix the summary, homework, practice and quiz answers that still
+    repeat the old mistake. One short call, only when something was corrected."""
+    fixes = report.get("fixes") or []
+    targets = _derived(notes)
+    if not fixes or not targets:
+        return 0
+    rows = []
+    for key, (box, slot) in targets.items():
+        text = box[slot]
+        if key.startswith("quiz."):
+            q = next(x for x in notes["quiz"] if x.get("id") == key)
+            text = f"问：{q.get('q', '')} 答：{q.get('a', '')}"
+        rows.append(f"  {key} | {text}")
+    messages = [{"role": "system", "content": "你负责让课程笔记前后一致。只输出 JSON。"},
+                {"role": "user", "content": DERIVED_TASK.format(
+                    language_instruction=prompts.output_language(note_language),
+                    fixes="\n".join(f"  {f['id']}：{f['old']} → {f['new']}" for f in fixes),
+                    derived="\n".join(rows))}]
+    data = llm.call_json(cl, model, messages, cache_dir=cache_dir, force=force, usage=usage,
+                         stage="review_derived", max_tokens=4000)
+    changed = 0
+    for up in data.get("updates") or []:
+        key, new = str(up.get("id")), str(up.get("text") or "").strip()
+        if key not in targets:
+            continue
+        box, slot = targets[key]
+        old = str(box[slot])
+        if not new or new == old or len(new) > 1.5 * len(old) + 30:
+            continue
+        box[slot] = new
+        if isinstance(box, dict):
+            box.setdefault("flags", []).append({"type": "review_distorted", "fixed_from": old,
+                                                "note": "随改正后的要点一起改"})
+        report.setdefault("derived_fixed", []).append({"id": key, "old": old, "new": new})
+        changed += 1
+    return changed
