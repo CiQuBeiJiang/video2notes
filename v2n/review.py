@@ -27,8 +27,8 @@ TYPES = {
 
 TASK = """任务：你是审稿人。下面是根据上面转写稿写成的笔记条目（编号 | 依据句号 | 内容）。请逐条核对，只报告有问题的条目：
 - unsupported：转写稿里找不到依据，像是编造的；
-- distorted：有依据，但意思被说偏、说反或夸大了；
-- contradiction：说法本身与主流{label}教学明显矛盾。重点看：{focus}；
+- distorted：有依据，但笔记和转写稿说的不一样：说偏、说反、夸大、数字或名词不对；
+- contradiction：笔记如实记下了老师的话，但老师这句话本身与主流{label}教学明显矛盾（老师可能讲错或口误）。重点看：{focus}。笔记和转写稿对不上时用 distorted，不要用 contradiction；
 - misheard：问题看起来来自转写错误（依据句带 `?` 或有明显同音错字），而不是老师讲错。
 课后练习和自测题也要核对：加了老师没说过的次数、时长、方法，也算 unsupported。
 另外列出这段课里老师明确强调、但笔记完全漏掉的重要内容（最多 3 条）。列之前先对照全部条目和「其他小节的笔记」：换个说法写过的、已有条目的补充细节、写错了的（应该报在 issues 里），都不算漏掉；客套话和课程预告也不算。
@@ -138,9 +138,10 @@ INSTRUCTION = re.compile(r"^(改为|改成|应为|应该是|删除|change |repla
 
 
 def fixable(kind: str, old: str, new: str) -> bool:
-    """Replace the item's text with the reviewer's version? Only when it is a whole rewritten item,
+    """Replace the item's text with the reviewer's version? Only where the notes misreport the
+    teacher (not where the teacher is wrong), and only when it is a whole rewritten item,
     not an instruction ("把 A 改为 B") or a fragment that would drop the rest of the item."""
-    return (kind != "unsupported" and bool(new) and new != old and not INSTRUCTION.match(new)
+    return (kind in ("distorted", "misheard") and bool(new) and new != old and not INSTRUCTION.match(new)
             and len(new) >= 0.6 * len(old))
 
 
@@ -159,7 +160,8 @@ def apply(notes: dict, data: dict, segs: list[dict], report: dict) -> None:
         suggest = str(issue.get("suggest") or "").strip()
         if it["id"] in in_sections and fixable(kind, it["text"], suggest):
             # A wrong sentence left in the notes gets learned, even with a warning at the end, so
-            # take the reviewer's version (it was right in all 19 planted cases) and keep the old one.
+            # take the reviewer's version (right in all 20 planted cases) and keep the old one.
+            # A contradiction is what the teacher really said: that stays, with the suggestion.
             flag["fixed_from"] = it["text"]
             it["text"] = suggest
             report["fixed"] = report.get("fixed", 0) + 1

@@ -62,6 +62,14 @@ class FixTests(unittest.TestCase):
         self.assertEqual(notes["quiz"][0]["a"], "礼拜五")
         self.assertNotIn("fixed", report)
 
+    def test_what_the_teacher_really_said_is_kept_with_a_suggestion(self):
+        notes, report = self._notes(), {"issues": [], "added": 0}
+        review.apply(notes, {"issues": [{"id": "s1.p1", "type": "contradiction", "note": "说反了",
+                                         "suggest": "大O表示上界，Ω表示下界。"}]}, [], report)
+        item = notes["sections"][0]["points"][0]
+        self.assertEqual(item["text"], "大O表示下界，Ω表示上界。")
+        self.assertEqual(item["flags"][0]["suggest"], "大O表示上界，Ω表示下界。")
+
     def test_a_sentence_that_starts_with_ba_is_not_an_instruction(self):
         self.assertTrue(review.fixable("misheard", "把天数增加到28天后，在2021年资料上为0.33K。",
                                        "把天数增加到28天后，在训练资料上为0.33K。"))
