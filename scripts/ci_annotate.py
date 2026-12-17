@@ -5,6 +5,9 @@ this makes a Windows failure readable from anywhere."""
 import subprocess
 import sys
 
+# The runner's console is cp1252 with PYTHONUTF8=0: printing Chinese output would crash this
+# script before the annotation is written, which is what happened on the first try.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 result = subprocess.run(sys.argv[1:], capture_output=True, text=True, encoding="utf-8", errors="replace")
 output = result.stdout + result.stderr
 print(output)
